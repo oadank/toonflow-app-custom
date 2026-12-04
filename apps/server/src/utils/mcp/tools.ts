@@ -8,9 +8,10 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CanvasContext } from "@toonflow/tools-scaffold/runtime";
 import type { McpTool } from "@toonflow/mcp";
 import { createAgentTools } from "@/agent/tools";
+import { askExternal } from "@/agent/bridge/question";
 import { run as runAgent } from "@/agent";
 import conf from "@/utils/conf";
-import { callControl, getConnection, listConnections } from "@/utils/mcp/control";
+import { callControl, closeConnection, getConnection, listConnections } from "@/utils/mcp/control";
 import { appOperations, runAppOperation, type InstallDetails } from "@/utils/mcp/operations";
 import { listTools } from "@/utils/plugins/tools";
 import { runPluginDevelopment } from "@/utils/plugins/development";
@@ -21,6 +22,27 @@ import { getRuntimePlatform } from "@/lib/platform";
 import { thinkingLevels } from "@/lib/modelReasoning";
 
 const targetSchema = z.strictObject({ connectionId: z.uuid().optional(), directory: z.string().min(1).max(4096).optional(), canvasId: z.string().min(1).max(256).optional() });
+// 提问：schema 与 packages/tools/askUser 插件保持一致，这样两套引擎出的题长得一样。
+const questionOptionsSchema = z.array(z.string().trim().min(1).max(300)).max(20)
+  .refine(options => new Set(options).size === options.length, "选项不能重复");
+const questionFieldSchema = z.object({
+  field: z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,63}$/)
+    .refine(field => !["constructor", "prototype", "__proto__"].includes(field), "字段名不可用")
+    .describe("唯一的小驼峰字段名，仅英文字母和数字"),
+  title: z.string().trim().min(1).max(200),
+  type: z.enum(["input", "textarea", "radio", "checkbox", "select", "inputNumber", "switch"]),
+  required: z.boolean().optional(),
+  options: questionOptionsSchema.optional().describe("radio、checkbox、select 类型必须提供非空选项"),
+  placeholder: z.string().trim().max(300).optional(),
+}).refine(field => !["radio", "checkbox", "select"].includes(field.type) || !!field.options?.length, "选择类字段必须提供选项");
+export const askUserSchema = z.object({
+  title: z.string().trim().min(1).max(100).describe("提问卡片标题，简要概括本次需要确认的内容"),
+  question: z.string().trim().min(1).max(4000).describe("必填：问题或整组问题的说明；使用 fields 时也必须提供"),
+  options: questionOptionsSchema.max(8).optional(),
+  fields: z.array(questionFieldSchema).max(12)
+    .refine(fields => new Set(fields.map(field => field.field)).size === fields.length, "字段名不能重复").optional()
+    .describe("多个问题，每项一个问题；提供非空 fields 时不能同时提供顶层 options"),
+}).refine(request => !request.fields?.length || request.options === undefined, "动态表单不能同时提供顶层选项");
 const requestSchema = z.strictObject({ target: targetSchema.optional(), args: z.record(z.string(), z.unknown()) });
 const localMcpRequest = new AsyncLocalStorage<boolean>();
 export function runInMcpRequest<T>(request: Request, operation: () => T): T {
@@ -153,6 +175,32 @@ export async function getMcpTools(): Promise<McpTool[]> {
       return { connections: listConnections(), workspaceRoot, ...(pluginError ? { pluginError } : {}) };
     },
   }];
+  // ACT[2026-11-20 本机定制]: 连接只进不出会让同项目出现多条连接，getConnection 随即拒绝一切命令。
+  // 这条工具是唯一出口：按 id 关一条，或按目录收口、只留节点能力最多的那条。
+  tools.push(wrapTool("closeAppConnection", t`关闭多余的 Toonflow 页面控制连接。args.connectionId 关闭指定一条；args.directory 按工作目录收口，同一目录有多条连接时只保留节点能力最多的一条，其余关闭。被关的页面几秒内会自行重连并重新注册，画布内容不受影响。`, z.toJSONSchema(z.strictObject({
+    connectionId: z.uuid().optional(),
+    directory: z.string().min(1).max(4096).optional(),
+  })), async args => {
+    const { connectionId, directory } = args as { connectionId?: string; directory?: string };
+    if (connectionId) {
+      const closed = closeConnection(connectionId);
+      return { closed: closed ? [connectionId] : [], closedCount: closed ? 1 : 0 };
+    }
+    if (!directory) throw new Error("请提供 args.connectionId，或 args.directory 收口同一目录的重复连接");
+    const normalize = (value: string | null | undefined) => (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const wanted = normalize(directory);
+    const matches = listConnections().filter(item => normalize(item.state.directory) === wanted);
+    if (!matches.length) return { closed: [], closedCount: 0, kept: null, message: "该目录当前没有连接" };
+    // 保留顺序：节点能力多的优先（那条页面跑过画布、能直接干活），其次最近还在上报的（真活着）。
+    const [keep, ...duplicates] = [...matches].sort((a, b) => b.state.tools.length - a.state.tools.length || b.lastSeenAt - a.lastSeenAt);
+    const closed = duplicates.filter(item => closeConnection(item.id)).map(item => item.id);
+    return { closed, closedCount: closed.length, kept: keep.id, keptNodes: keep.state.tools.length, keptIdleMs: Date.now() - keep.lastSeenAt, totalNodes: matches.map(item => ({ id: item.id, nodes: item.state.tools.length, idleMs: Date.now() - item.lastSeenAt })), message: duplicates.length ? "已关闭多余连接，保留节点最多的一条" : "只有一条连接，无需关闭" };
+  }));
+  tools.push(wrapTool("askUser", t`需要用户补充信息或作出选择时调用，用户能在面板上点选项。单个选择题用 args.options，多个问题用 args.fields。返回 answer；多问题还带 values；用户跳过时带 skipped: true（跳过不等于批准）。多对话同时运行时请把 target.directory 设为当前工作目录。`, z.toJSONSchema(askUserSchema, { io: "input" }), async (args, target, signal) => {
+    const request = askUserSchema.parse(args);
+    const directory = target.directory ? await resolveDirectory(target.directory) : undefined;
+    return askExternal(directory, request, signal);
+  }));
   tools.push(wrapTool("searchPluginMarket", t`搜索 Toonflow 插件市场，返回可用于申请安装的插件 ID。`, z.toJSONSchema(searchPluginMarketSchema, { io: "input" }), async (args, _target, signal) =>
     searchPluginMarket(args, signal)));
   tools.push(wrapTool("installMarketPlugin", t`按市场插件 ID 向目标 Toonflow 页面请求安装，用户允许后下载并安装。`, z.toJSONSchema(installMarketPluginSchema), async (args, target, signal) => {
@@ -181,6 +229,8 @@ export async function getMcpTools(): Promise<McpTool[]> {
   });
   for (const definition of definitions) {
     if (definition.name === "searchPluginMarket" || definition.name === "installMarketPlugin") continue;
+    // askUser 上面已单独注册（要跨到 codebuddy 轮次的提问通道），插件再带一份就重名了。
+    if (definition.name === "askUser") continue;
     if (tools.some(tool => tool.name === definition.name)) throw new Error(t`MCP 工具名称重复：${definition.name}`);
     tools.push(wrapTool(definition.name, [definition.description, ...(definition.promptGuidelines ?? [])].join("\n"), definition.parameters, async (args, target, signal) => {
       if (definition.name === "developPlugin" && localMcpRequest.getStore() && !target.connectionId && !target.canvasId

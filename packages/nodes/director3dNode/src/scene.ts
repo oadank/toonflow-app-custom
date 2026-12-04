@@ -1,8 +1,9 @@
 import { z } from "@toonflow/nodes-scaffold/runtime";
 import { createJsonScene, registerObject, type SceneRuntime } from "threejson/core";
-import { AmbientLight, Box3, DirectionalLight, GridHelper, HemisphereLight, Mesh, PCFSoftShadowMap, PlaneGeometry, ShadowMaterial, Sphere, Vector3 } from "three";
+import { AmbientLight, Box3, DirectionalLight, GridHelper, HemisphereLight, Mesh, MeshStandardMaterial, PCFSoftShadowMap, PlaneGeometry, ShadowMaterial, Sphere, Vector3 } from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { createMannequin, mannequinJoints } from "./mannequin";
+import { createActor, ACTOR_JOINTS, type ActorKind } from "./actor";
 
 const coordinate = z.number().min(-10000).max(10000);
 const vector = z.strictObject({ x: coordinate, y: coordinate, z: coordinate });
@@ -21,20 +22,21 @@ export const sceneSchema = z.strictObject({
   }),
   objectList: z.array(z.strictObject({
     threeJsonId: z.string().trim().min(1).max(100), name: z.string().max(100).optional(),
-    objType: z.enum(["box", "sphere", "cylinder", "cone", "ring", "torus", "capsule", "plane", "mannequin"]),
+    objType: z.enum(["box", "sphere", "cylinder", "cone", "ring", "torus", "capsule", "plane", "mannequin", "actor"]),
+    actorKind: z.enum(["male", "female"]).optional().describe("仅 actor：人偶模型，默认 male"),
     geometry: z.record(z.string().regex(/^[a-zA-Z]+$/), z.union([z.number().min(0).max(10000), z.boolean()]))
       .refine(value => Object.entries(value).every(([key, size]) => !/segments/i.test(key) || (typeof size === "number" && Number.isInteger(size) && size >= 1 && size <= 64)), "细分段数必须是 1～64 的整数"),
     position: vector,
     rotation: z.strictObject({ rotationX: coordinate, rotationY: coordinate, rotationZ: coordinate }).optional(),
     scale: z.strictObject({ scaleX: coordinate, scaleY: coordinate, scaleZ: coordinate }).optional(),
-    pose: z.partialRecord(z.enum(mannequinJoints), vector).describe("仅 mannequin：关节相对父关节的局部 XYZ 旋转，弧度，省略为自然站姿").optional(),
+    pose: z.partialRecord(z.enum([...mannequinJoints, ...ACTOR_JOINTS] as [string, ...string[]]), vector).describe("仅 mannequin/actor：关节相对父关节的局部 XYZ 旋转，弧度，省略为自然站姿").optional(),
     hiddenParts: z.array(z.enum(mannequinJoints)).max(mannequinJoints.length).describe("仅 mannequin：不显示指定关节及其下游部位，省略为完整人偶").optional(),
     material: z.strictObject({
       type: z.enum(["standard", "basic", "phong", "lambert"]), color,
       roughness: z.number().min(0).max(1).optional(), metalness: z.number().min(0).max(1).optional(),
       opacity: z.number().min(0).max(1).optional(), transparent: z.boolean().optional(), wireframe: z.boolean().optional(),
     }),
-  }).refine(object => object.objType === "mannequin" || (!object.pose && !object.hiddenParts), "仅人偶支持关节姿态和部位隐藏")).max(200).refine(objects => new Set(objects.map(object => object.threeJsonId)).size === objects.length, "物体 ID 不能重复"),
+  }).refine(object => ["mannequin", "actor"].includes(object.objType) || (!object.pose && !object.hiddenParts), "仅人偶支持关节姿态和部位隐藏")).max(200).refine(objects => new Set(objects.map(object => object.threeJsonId)).size === objects.length, "物体 ID 不能重复"),
 });
 export type SceneDocument = z.infer<typeof sceneSchema>;
 export const cameraViewSchema = sceneSchema.shape.sceneConfig.pick({ camera: true, controls: true });
@@ -45,6 +47,14 @@ export function createMannequinObject(id: string): SceneDocument["objectList"][n
     threeJsonId: id, name: "关节人偶", objType: "mannequin", geometry: {},
     position: { x: 0, y: 0, z: 0 },
     material: { type: "standard", color: "#c7a77b", roughness: 0.75 },
+  };
+}
+
+export function createActorObject(id: string, kind: ActorKind = "male"): SceneDocument["objectList"][number] {
+  return {
+    threeJsonId: id, name: kind === "female" ? "女骨骼人偶" : "男骨骼人偶", objType: "actor", actorKind: kind, geometry: {},
+    position: { x: 0, y: 0, z: 0 },
+    material: { type: "standard", color: "#4f8ef7", roughness: 0.8 },
   };
 }
 
@@ -177,7 +187,7 @@ export async function createStage(canvas: HTMLCanvasElement, document: SceneDocu
   try {
     const next = await createJsonScene({
       ...document,
-      objectList: document.objectList.filter(object => object.objType !== "mannequin"),
+      objectList: document.objectList.filter(object => object.objType !== "mannequin" && object.objType !== "actor"),
       sceneConfig: {
         ...document.sceneConfig, canvasWidth: width, canvasHeight: height,
         controls: { enabled: false },
@@ -191,13 +201,33 @@ export async function createStage(canvas: HTMLCanvasElement, document: SceneDocu
       mannequin.position.set(object.position.x, object.position.y, object.position.z);
       mannequin.rotation.set(object.rotation?.rotationX ?? 0, object.rotation?.rotationY ?? 0, object.rotation?.rotationZ ?? 0);
       mannequin.scale.set(object.scale?.scaleX ?? 1, object.scale?.scaleY ?? 1, object.scale?.scaleZ ?? 1);
-      for (const [name, rotation] of Object.entries(object.pose ?? {})) mannequin.getObjectByName(name)!.rotation.set(rotation.x, rotation.y, rotation.z);
+      for (const [name, rotation] of Object.entries(object.pose ?? {})) if (rotation) mannequin.getObjectByName(name)!.rotation.set(rotation.x, rotation.y, rotation.z);
       const { type: _type, color: _color, ...appearance } = object.material;
       mannequin.traverse(part => {
         if (part instanceof Mesh) Object.assign(part.material, appearance);
       });
       next.scene.add(mannequin);
       registerObject(mannequin, object, { recursive: false }, next.scene);
+    }
+    // 骨骼人偶：加载内联 Quaternius GLB（65 骨骼），应用初始姿态与变换。
+    for (const object of document.objectList) {
+      if (object.objType !== "actor") continue;
+      const actor = await createActor(object.actorKind ?? "male", object.pose ?? {});
+      actor.position.set(object.position.x, object.position.y, object.position.z);
+      actor.rotation.set(object.rotation?.rotationX ?? 0, object.rotation?.rotationY ?? 0, object.rotation?.rotationZ ?? 0);
+      actor.scale.set(object.scale?.scaleX ?? 1, object.scale?.scaleY ?? 1, object.scale?.scaleZ ?? 1);
+      // Quaternius GLB 原材质 metalness=1，导演台没有环境贴图(IBL)，金属无反射=全黑。
+      // 换成 clay 材质（metalness=0, roughness=0.88），保留设定颜色，出片有颜色看得清。
+      const clayMaterial = new MeshStandardMaterial({
+        color: object.material.color,
+        roughness: 0.88,
+        metalness: 0,
+      });
+      actor.traverse(part => {
+        if (part instanceof Mesh) part.material = clayMaterial;
+      });
+      next.scene.add(actor);
+      registerObject(actor, object, { recursive: false }, next.scene);
     }
     // 离屏 canvas 没有布局尺寸，不能依赖运行时从 clientWidth / clientHeight 推断。
     next.renderer.setSize(width, height, false);

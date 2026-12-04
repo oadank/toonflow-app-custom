@@ -65,6 +65,7 @@ export default async function saveFile(content: Blob | (() => Promise<Blob>), fi
 export function registerDownloads() {
   const pending = new WeakSet<HTMLAnchorElement>();
   function handleDownload(event: MouseEvent) {
+    if (event.defaultPrevented) return;   // [2026-11-14] 节点按钮已自行处理，不再重复弹框
     const link = event.composedPath().find(element => element instanceof HTMLAnchorElement && element.hasAttribute("download")) as HTMLAnchorElement | undefined;
     if (!link?.href || event.button !== 0) return;
     const url = new URL(link.href);
@@ -73,8 +74,13 @@ export function registerDownloads() {
     if (pending.has(link) || link.getAttribute("aria-disabled") === "true") return;
     pending.add(link);
     link.dispatchEvent(new CustomEvent("downloadstate", { detail: true }));
+    const fileName = link.download || link.dataset.downloadName || "download";
     // ACT: 捕获同源下载以兼容已安装节点；Android 先暂存内容，再交给系统文件选择器。
-    void saveFile(() => axios.get<Blob>(url.href, { responseType: "blob" }).then(({ data }) => data), link.download || "download").catch(error => {
+    void saveFile(() => axios.get<Blob>(url.href, { responseType: "blob" }).then(({ data }) => data), fileName).then(saved => {
+      // [2026-11-14 老大令] 下载结束必须给反馈：取消说取消，成功说保存到哪
+      if (saved === false) ElMessage.info("已取消保存");
+      else ElMessage.success(`已保存到 ${fileName}`);
+    }).catch(error => {
       ElMessage.error(axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : "保存文件失败");
     }).finally(() => {
       pending.delete(link);

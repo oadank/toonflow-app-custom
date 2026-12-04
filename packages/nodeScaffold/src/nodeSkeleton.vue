@@ -56,7 +56,7 @@
           <el-button
             :tag="downloadUrl ? 'a' : 'button'"
             :href="downloadUrl || undefined"
-            :download="downloadName"
+            :download="downloadFileName"
             :icon="IconDownload"
             :disabled="!downloadUrl"
             :loading="downloading"
@@ -65,7 +65,7 @@
             :title="downloading ? '正在保存…' : '下载'"
             aria-label="下载"
             @downloadstate="downloading = $event.detail"
-            @click.stop />
+            @click.stop="onDownloadClick" />
           <el-button
             v-if="fullscreenVisible"
             :icon="IconMaximize"
@@ -491,6 +491,68 @@ onNodeClick(({ node: clickedNode }) => {
   if (clickedNode.id === nodeId) slotsHiddenByInteraction.value = false;
 });
 const editingLabel = ref(false);
+/** [2026-11-14] 下载文件名用可读名（节点标题/段号 + 原扩展名），不再用 URL 里的 UUID。 */
+const downloadFileName = computed(() => {
+  // 扩展名可能只在原文件名里（接口 URL 带 query 时看不出后缀），两处都试
+  let ext = "";
+  for (const c of [String(props.downloadUrl || "").split("?")[0], String(props.downloadName || "")]) {
+    const dot = c.lastIndexOf(".");
+    if (dot > c.lastIndexOf("/") && dot > 0) {
+      ext = c.slice(dot).split(/[?#]/)[0];
+      break;
+    }
+  }
+  const base = String(props.label || props.downloadName || "输出").replace(/[\\/:*?"<>|]/g, "_").trim() || "输出";
+  return ext && !base.toLowerCase().endsWith(ext.toLowerCase()) ? base + ext : base;
+});
+
+/** 桌面模式：URL 带 desktop=1（远程连接 remote=1 除外，那种仍走浏览器下载）。 */
+function isDesktopMode() {
+  const q = new URLSearchParams(window.location.search);
+  return q.get("desktop") === "1" && q.get("remote") !== "1";
+}
+
+/** [2026-11-14 老大令] 桌面模式点下载必须弹系统保存框，并回报结果（成功/取消/失败）。 */
+async function saveToDesktop(fileName: string) {
+  downloading.value = true;
+  try {
+    const sel = await fetch("/api/desktop/selectSaveFile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-toonflow-desktop": "1" },
+      body: JSON.stringify({ fileName }),
+    }).then(r => r.json());
+    if (sel?.code !== 200) throw new Error(sel?.message || "选择保存位置失败");
+    const token = sel?.data?.token;
+    if (!token) {
+      ElMessage.info("已取消保存");
+      return;
+    }
+    const blob = await fetch(props.downloadUrl!).then(r => {
+      if (!r.ok) throw new Error(`读取文件失败（HTTP ${r.status}）`);
+      return r.blob();
+    });
+    const saved = await fetch(`/api/desktop/saveFile?token=${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "x-toonflow-desktop": "1" },
+      body: blob,
+    }).then(r => r.json());
+    if (saved?.code !== 200 || typeof saved?.data?.saved !== "boolean") throw new Error(saved?.message || "保存文件失败");
+    if (saved.data.saved) ElMessage.success(`已保存到 ${fileName}`);
+    else ElMessage.info("已取消保存");
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "保存文件失败");
+  } finally {
+    downloading.value = false;
+  }
+}
+
+function onDownloadClick(event: MouseEvent) {
+  if (event.defaultPrevented) return;                 // 全局下载拦截已处理
+  if (!props.downloadUrl || !isDesktopMode()) return; // 浏览器：交给原生 <a download>
+  event.preventDefault();
+  void saveToDesktop(downloadFileName.value);
+}
+
 const labelDraft = ref("");
 const labelInput = ref<HTMLInputElement>();
 

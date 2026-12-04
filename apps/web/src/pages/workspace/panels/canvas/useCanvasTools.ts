@@ -245,6 +245,18 @@ export function useCanvasTools(options: {
         await nextTick();
         return { nodes: moves.map(move => nodeInfo(move.nodeId)) };
       }
+      case "resizeNodes": {
+        const { sizes } = canvasSchemas.resizeNodes.parse(request.args);
+        sizes.forEach(size => findNode(size.nodeId));
+        sizes.forEach(size => {
+          const current = findNode(size.nodeId);
+          flow.updateNode(size.nodeId, {
+            style: { ...(current.style ?? {}), width: `${size.width}px`, height: `${size.height}px` },
+          });
+        });
+        await nextTick();
+        return { nodes: sizes.map(size => nodeInfo(size.nodeId)) };
+      }
       case "renameNodes": {
         const { renames } = canvasSchemas.renameNodes.parse(request.args);
         renames.forEach(rename => findNode(rename.nodeId));

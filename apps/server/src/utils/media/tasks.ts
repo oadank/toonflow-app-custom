@@ -531,14 +531,31 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
           //    "仍有未确认任务"而禁止再次生成，只能手动「放弃任务」，等于把节点锁死。
           //    所以标 failed（事实就是失败），节点即可直接重新生成。
           // ② 凭据存在但不可恢复 = 供应商那边可能已接单，维持 interrupted 让人先核对。
+          // 🔴 [2026-11-12 老大令] interrupted 不许永久锁存：
+          //    实测老问题——节点挂着 interrupted+resumable 后，每次点生成都去复检那条
+          //    永远查不到的旧任务，从不重新提交，界面一直报「等待输出超时」。
+          //    而且下面用的是 `result ??=`，旧的真实错误（超时文案）永远不被覆盖，
+          //    界面连"到底怎么了"都看不出来。改法：
+          //    a) 中断超过 10 分钟无人接管 → 一律降级 failed，可直接重新生成；
+          //    b) result 一律覆盖，写清真实原因（不再 ??=）。
           const neverSubmitted = !task.record.checkpoint.providerData
             && !task.record.checkpoint.assets?.length
             && !task.record.checkpoint.files?.length;
-          task.record.state = neverSubmitted ? "failed" : "interrupted";
-          if (neverSubmitted) {
-            task.record.result = error("上次生成被服务重启中断，还没提交到供应商，直接重新生成即可", null, 409);
+          const staleMs = Date.now() - Number(task.record.updatedAt || task.record.createdAt || 0);
+          const expired = !Number.isFinite(staleMs) || staleMs > 10 * 60 * 1000;
+          const promote = neverSubmitted || expired;
+          const prevReason = task.record.result?.message ? String(task.record.result.message) : "";
+          task.record.state = promote ? "failed" : "interrupted";
+          if (promote) {
+            task.record.result = error(
+              neverSubmitted
+                ? "上次生成被服务重启中断，还没提交到供应商，直接重新生成即可"
+                : `上次生成已中断超过 10 分钟且供应商查不到可恢复凭据，已自动转为失败，直接重新生成即可${prevReason ? `（上次原因：${prevReason}）` : ""}`,
+              null, 409);
           } else {
-            task.record.result ??= error("上次生成已中断，缺少可恢复的任务凭据，请先确认供应商任务状态", null, 409);
+            task.record.result = error(
+              `上次生成中断了，正在等你确认供应商任务状态（中断 ${Math.round(staleMs / 1000)} 秒，超过 10 分钟会自动转为可重新生成）${prevReason ? `；上次原因：${prevReason}` : ""}`,
+              null, 409);
           }
           await persist(task);
         }

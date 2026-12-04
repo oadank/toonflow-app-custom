@@ -33,7 +33,7 @@ import * as mediaTasks from "@/utils/media/tasks";
 const FULL_ACCESS = process.env.TOONFLOW_FULL_ACCESS !== '0';
 
 const EXTRA_READ_ROOTS: string[] = (process.env.TOONFLOW_EXTRA_READ_ROOTS
-  ?? ['C:/D/opt/agents-to-feishu/skills', 'C:/D/opt/drama-skills', 'C:/D/opt/Toonflow/data/skills'].join(';'))
+  ?? ['C:/D/opt/skills', 'C:/D/opt/drama-skills', 'C:/D/opt/Toonflow/data/skills'].join(';'))
   .split(';').map(item => item.trim()).filter(Boolean).map(item => resolve(item));
 
 export function createAgentToolContext(cwd: string, config: Record<string, unknown> = {}, canvas?: CanvasContext, question?: QuestionContext, workspaceAvailable = true): ToolContext {

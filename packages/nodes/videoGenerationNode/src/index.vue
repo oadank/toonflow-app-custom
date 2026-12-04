@@ -438,6 +438,23 @@ function getConfig() {
 }
 
 nodeTools.register({
+  name: "setVideo",
+  description: "把工作区里已存在的视频文件设为这个节点的输出（用外部生成好的成片替换本节点视频），path 用工作区相对路径",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^video\/[a-zA-Z0-9.+-]+$/).optional(),
+  }),
+  async execute({ path, mimeType }) {
+    const rel = path.replace(/^\/+/, "");
+    const content = await files.getWorkspaceFiles().read(rel);
+    if (!content.byteLength) throw new Error("视频文件为空");
+    if (content.byteLength > 500 * 1024 * 1024) throw new Error("视频不能超过 500 MB");
+    outputs.value.video = { dataType: "VIDEO", value: { url: rel, mimeType: mimeType || "video/mp4" } };
+    return outputs.value.video;
+  },
+});
+
+nodeTools.register({
   name: "getConfig",
   description: "读取此视频生成节点的当前配置、自定义配置 other、可选视频模型能力、通用比例及适合当前引用的模式，models 中的 rules 声明自定义字段，不含密钥；时长与分辨率须符合 durationResolutionMap",
   parameters: z.strictObject({}),

@@ -28,7 +28,7 @@
             :class="{ playing }"
             tabindex="0"
             aria-label="导演台场景"
-            @click.left="toggleControl"
+            @click.left="onStageClick"
             @mousedown.right.prevent="addAnchor"
             @contextmenu.prevent
             @keydown="handleKeyDown"
@@ -59,7 +59,11 @@
                 <span>天空盒</span>
                 <el-switch :modelValue="sceneSettings.skyVisible" aria-label="显示天空盒" @change="sceneSettings = { ...sceneSettings, skyVisible: $event === true }" />
               </div>
-              <el-button :icon="IconUserPlus" :loading="addingMannequin" :disabled="!ready || addingMannequin || exportingVideo || !!exportingImage || tasks.some(task => !task.error)" @click="emit('addMannequin')">添加人偶</el-button>
+              <div class="actorButtons">
+                <el-button :icon="IconUserPlus" :loading="addingMannequin" :disabled="!ready || addingMannequin || addingActor !== null || exportingVideo || !!exportingImage || tasks.some(task => !task.error)" @click="emit('addMannequin')">低模人偶</el-button>
+                <el-button :loading="addingActor === 'male'" :disabled="!ready || addingMannequin || addingActor !== null || exportingVideo || !!exportingImage || tasks.some(task => !task.error)" @click="emit('addActor','male')">男骨骼</el-button>
+                <el-button :loading="addingActor === 'female'" :disabled="!ready || addingMannequin || addingActor !== null || exportingVideo || !!exportingImage || tasks.some(task => !task.error)" @click="emit('addActor','female')">女骨骼</el-button>
+              </div>
             </div>
           </el-popover>
           <el-button
@@ -113,12 +117,13 @@
               </template>
             </div>
           </el-popover>
-          <el-button :icon="IconPlus" :disabled="!ready" aria-label="添加关键帧" @click="addAnchor">添加关键帧</el-button>
+          <el-button :icon="IconArrowsMove" :type="moveMode ? 'primary' : 'default'" :disabled="!ready" :aria-label="moveMode ? '退出移动模式' : '移动物体'" @click="toggleMoveMode">{{ moveMode ? '结束移动' : '移动物体' }}</el-button>
+          <el-button :icon="IconPlus" :disabled="!ready || moveMode" aria-label="添加关键帧" @click="addAnchor">添加关键帧</el-button>
           <el-button :icon="IconMovie" :disabled="!ready || !result || exportingVideo" :loading="exportingVideo" aria-label="导出视频节点" @click="emit('exportVideo', sceneAspect)">
             {{ exportingVideo ? `导出视频 ${exportProgress ?? 0}%` : '导出视频节点' }}
           </el-button>
         </div>
-        <div class="controlHint">WASD 移动 · 空格上升 · Shift 下降 · 滚轮调焦 · 右键记录 · 左键 / Esc 退出取景</div>
+        <div class="controlHint">移动模式：点物体选中→拖箭头改位置 · 取景模式：左键进入 / WASD 移动 · 右键记录 · Esc 退出</div>
         <div class="referenceHeader">
           <span>
             关键帧
@@ -163,12 +168,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElButton, ElDialog, ElMessage, ElSlider, ElSelect, ElOption, ElPopover, ElSwitch, ElColorPicker, ElInputNumber } from "element-plus";
-import { IconCube3dSphere, IconCamera, IconLoader2, IconPlayerPause, IconPlayerPlay, IconPlus, IconTrash, IconMovie, IconPhotoPlus, IconSun, IconSettings, IconUserPlus } from "@tabler/icons-vue";
+import { IconCube3dSphere, IconCamera, IconLoader2, IconPlayerPause, IconPlayerPlay, IconPlus, IconTrash, IconMovie, IconPhotoPlus, IconSun, IconSettings, IconUserPlus, IconArrowsMove } from "@tabler/icons-vue";
 import directorPanel from "./directorPanel.vue";
 import directorTour from "./directorTour.vue";
 import lightDirection from "./lightDirection.vue";
 import { VueDraggable } from "vue-draggable-plus";
-import { Vector3 } from "three";
+import { Raycaster, Vector2, Vector3, type Object3D } from "three";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls.js";
 import type { SceneRuntime } from "threejson/core";
 import type { NodeAiModel } from "@toonflow/nodes-scaffold/runtime";
@@ -184,12 +190,12 @@ const props = defineProps<{
   tasks: DirectorGeneration[];
   models: NodeAiModel[];
   modelsLoading: boolean;
-  addingMannequin: boolean;
+  addingMannequin: boolean; addingActor: "male" | "female" | null;
   exportingVideo: boolean;
   exportingImage: string;
   exportProgress?: number;
 }>();
-const emit = defineEmits<{ editInstruction: [value: string]; selectPlan: [id: string]; generate: []; loadModels: []; close: []; addMannequin: []; exportVideo: [aspect: number]; exportImage: [anchor: CameraAnchor, aspect: number, time: number] }>();
+const emit = defineEmits<{ editInstruction: [value: string]; selectPlan: [id: string]; generate: []; loadModels: []; close: []; addMannequin: []; addActor: [kind: "male" | "female"]; exportVideo: [aspect: number]; exportImage: [anchor: CameraAnchor, aspect: number, time: number]; updateObjectPosition: [id: string, position: { x: number; y: number; z: number }] }>();
 const anchors = defineModel<CameraAnchor[]>("anchors", { default: () => [] });
 const lighting = defineModel<LightingSettings>("lighting", { required: true });
 const sceneSettings = defineModel<SceneSettings>("sceneSettings", { required: true });
@@ -222,6 +228,9 @@ const movement = new Vector3();
 let runtime: SceneRuntime | undefined;
 let loadedScene: SceneDocument | undefined;
 let controls: PointerLockControls | undefined;
+let transform: TransformControls | undefined;
+const moveMode = ref(false);
+const selectedObjectId = ref("");
 let scenePlayer: ReturnType<typeof prepareSceneAnimation> | undefined;
 let cameraFrames: ReturnType<typeof prepareMotion> | undefined;
 let previousFrame = 0;
@@ -264,6 +273,15 @@ async function loadScene() {
     updateAspect();
     controls = new PointerLockControls(runtime.camera, canvas.value);
     controls.addEventListener("change", () => runtime?.invalidate());
+    transform = new TransformControls(runtime.camera, canvas.value);
+    transform.setSize(0.9);
+    runtime.scene.add(transform.getHelper());
+    transform.getHelper().visible = false;
+    // 拖动 gizmo 时冻结取景/播放，松手后提交物体位置。
+    transform.addEventListener("mouseDown", () => { pausePlayback(); if (controlling.value) exitControl(); });
+    transform.addEventListener("mouseUp", () => commitTransform());
+    transform.addEventListener("objectChange", () => runtime?.invalidate());
+    transform.addEventListener("change", () => runtime?.invalidate());
     controls.addEventListener("lock", () => {
       controlling.value = true;
       activeAnchorId.value = "";
@@ -495,12 +513,77 @@ function removeAnchor(id: string) {
   if (activeAnchorId.value === id) activeAnchorId.value = "";
 }
 
+// 移动模式：点画布拾取物体，出现三轴箭头拖动改位置；与「左键取景」互斥。
+function toggleMoveMode() {
+  moveMode.value = !moveMode.value;
+  if (moveMode.value) {
+    exitControl();
+    pausePlayback();
+  } else {
+    transform?.detach();
+    selectedObjectId.value = "";
+  }
+  runtime?.invalidate();
+}
+
+function onStageClick(event: MouseEvent) {
+  if (!ready.value || !runtime || !canvas.value) return;
+  if (!moveMode.value) return void toggleControl();
+  const rect = canvas.value.getBoundingClientRect();
+  const pointer = new Vector2(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  const raycaster = new Raycaster();
+  raycaster.setFromCamera(pointer, runtime.camera);
+  const hits = raycaster.intersectObjects(runtime.scene.children, true);
+  // 跳过 gizmo helper 自身，命中场景里带 threeJsonId 的可编辑物体。
+  const helper = transform?.getHelper();
+  for (const hit of hits) {
+    if (helper && isDescendantOf(hit.object, helper)) continue;
+    let node: Object3D | null = hit.object;
+    let target: Object3D | undefined;
+    while (node) {
+      const desc = node.userData?.objJson;
+      if (typeof desc?.threeJsonId === "string" && desc.threeJsonId) { target = node; break; }
+      node = node.parent;
+    }
+    if (!target) continue;
+    transform?.attach(target);
+    selectedObjectId.value = String(target.userData.objJson.threeJsonId);
+    runtime.invalidate();
+    return;
+  }
+}
+
+function isDescendantOf(object: Object3D, ancestor: Object3D): boolean {
+  let node: Object3D | null = object;
+  while (node) { if (node === ancestor) return true; node = node.parent; }
+  return false;
+}
+
+function commitTransform() {
+  const object = transform?.object;
+  if (!object || !selectedObjectId.value) return;
+  emit("updateObjectPosition", selectedObjectId.value, {
+    x: object.position.x, y: object.position.y, z: object.position.z,
+  });
+}
+
 function closeEditor() {
   pausePlayback();
   exitControl();
   visible.value = false;
 }
 function releaseStage() {
+  if (transform) {
+    transform.detach();
+    const helper = transform.getHelper();
+    helper.parent?.remove(helper);
+    transform.dispose();
+    transform = undefined;
+  }
+  selectedObjectId.value = "";
   controls?.dispose();
   controls = undefined;
   scenePlayer?.dispose();

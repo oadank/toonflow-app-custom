@@ -25,7 +25,7 @@ const MODEL_RATES: Record<string, { label: string; peak: number }> = {
   "hy3": { label: "Hy3", peak: 0 },
   "glm-5.3-flash": { label: "Glm5.3f", peak: 0.08 },
   "deepseek-v4.1-flash": { label: "Dsv4.1f", peak: 0.11 },
-  "step-5-preview": { label: "Step5", peak: 0.33 },
+  "hy4flash-free": { label: "Hy4f", peak: 0 },
 };
 
 function isPeakHours(d = new Date()) {
@@ -36,7 +36,9 @@ function isPeakHours(d = new Date()) {
 }
 
 function currentRate(modelId: string) {
-  const item = MODEL_RATES[modelId] ?? MODEL_RATES["deepseek-v4.1-flash"]!;
+  // 未登记的新模型一律按免费(peak=0)显示，避免上新后错显成 dsv4.1f 的 0.11。
+  // 固定低价席 dsv4.1f / glm5.3f 仍走表内准倍率。
+  const item = MODEL_RATES[modelId] ?? { label: modelId, peak: 0 };
   const peak = isPeakHours();
   return { model: modelId, label: item.label, peak: item.peak, current: peak ? item.peak : item.peak / 2, isPeak: peak };
 }

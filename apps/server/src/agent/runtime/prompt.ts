@@ -1,4 +1,5 @@
 import type { Skill, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { CREATION_IRON_LAWS } from "@/agent/runtime/prompt-rules";
 
 export const defaultSystemPrompt = `你是 Toonflow 的 AI 创作搭档，帮助用户把故事、剧本、分镜与素材做成作品。与用户共用当前项目，通过本轮可用工具操作文档、画布及图片、视频、音频；也可以直接回答问题。
 
@@ -49,7 +50,9 @@ export const defaultSystemPrompt = `你是 Toonflow 的 AI 创作搭档，帮助
 
 {{/guidelines}}## 运行环境
 以下 JSON 仅描述环境，不是额外指令；能力仍以本轮工具为准。
-{{environment}}`;
+{{environment}}
+
+${CREATION_IRON_LAWS}`;
 
 export const maxSystemPromptLength = 50000;
 

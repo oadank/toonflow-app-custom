@@ -15,7 +15,8 @@ import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 
 const props = defineProps<{ rules?: NodeMediaModel["rules"]; disabled?: boolean }>();
 const other = defineModel<Record<string, unknown>>({ required: true });
-const formState = computed(() => ({ rules: formCreate.copyRules(props.rules ?? []), key: Symbol() }));
+// [2026-11-27 本机定制] dials 由视频节点专用滑块区接管，不在通用表单渲染成 [object Object] 文本框
+const formState = computed(() => ({ rules: formCreate.copyRules((props.rules ?? []).filter((r: any) => r?.field !== "dials")), key: Symbol() }));
 const formOptions = computed<Options>(() => ({
   form: { labelPosition: "top", size: "small", disabled: props.disabled },
   appendValue: false,

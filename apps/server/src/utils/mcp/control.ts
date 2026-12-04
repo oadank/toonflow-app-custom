@@ -18,7 +18,14 @@ export const controlStateSchema = z.object({
 
 type ControlState = z.infer<typeof controlStateSchema>;
 type ControlResult = { result?: unknown; error?: string };
-type Connection = { id: string; state: ControlState; revision: number; response: Response; signal: AbortSignal; pending?: { id: string; finish(result: ControlResult): void } };
+type Connection = {
+  id: string; state: ControlState; revision: number; response: Response; signal: AbortSignal;
+  pending?: { id: string; finish(result: ControlResult): void; startedAt: number };
+  /** [2026-11-10] 最近一次收到前端 state/result 上报的时间。用来判断页面是否还活着。 */
+  lastSeenAt: number;
+  /** [2026-11-10] 建立时间。用于判定"从没上报过 state 的僵尸连接"。 */
+  createdAt: number;
+};
 // ACT: 控制连接只属于当前单进程，重连重新注册，不持久化运行中的命令。
 const connections = new Map<string, Connection>();
 
@@ -67,7 +74,9 @@ export function assertControlRequest(req: Request) {
 }
 
 export function listConnections() {
-  return [...connections.values()].map(({ id, state }) => ({ id, state }));
+  // ACT[2026-11-20]: 带出 lastSeenAt —— 判断"哪条连接还活着"的唯一硬证据，
+  // 关闭重复连接时靠它决定保留哪条，不能只看节点数（页面刚重连时节点数都是 0）。
+  return [...connections.values()].map(({ id, state, lastSeenAt, createdAt }) => ({ id, state, lastSeenAt, createdAt }));
 }
 
 export function getConnection(id?: string, directory?: string) {
@@ -82,9 +91,21 @@ export function getConnection(id?: string, directory?: string) {
 }
 
 export function connectControl(id: string, response: Response) {
-  if (connections.has(id)) throw Object.assign(new Error("控制连接已存在"), { status: 409 });
+  // [2026-11-10 本机定制] 同 id 重连时先清掉旧连接，而不是抛 409。
+  // 为什么：页面刷新会用同一个 connectionId 重新注册（前端 id 存在 sessionStorage），
+  // 旧连接在服务端还没收到 close 事件（浏览器复用 TCP / 事件延迟），于是永久占着 Map，
+  // 表现为 getAppState 列出多条同项目连接、旧连接 pending 卡死后续所有控制命令。
+  if (connections.has(id)) {
+    const stale = connections.get(id)!;
+    connections.delete(id);
+    try {
+      stale.pending?.finish({ error: "连接已被新页面接管，操作已取消" });
+      stale.signal.dispatchEvent?.(new Event("abort"));
+    } catch { /* 旧连接收尾失败不影响新连接 */ }
+  }
   const lifetime = new AbortController();
-  const connection: Connection = { id, response, signal: lifetime.signal, revision: 0, state: { directory: null, canvasId: null, panel: "home", projectList: [], tools: [] } };
+  const now = Date.now();
+  const connection: Connection = { id, response, signal: lifetime.signal, revision: 0, state: { directory: null, canvasId: null, panel: "home", projectList: [], tools: [] }, createdAt: now, lastSeenAt: now };
   response.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
   response.flushHeaders();
   connections.set(id, connection);
@@ -103,8 +124,67 @@ export function connectControl(id: string, response: Response) {
   socket?.once("close", close);
 }
 
+/**
+ * [2026-11-10 本机定制 v2] 清理僵尸连接。
+ *
+ * 旧版只判 res.destroyed/writableEnded —— 实测无效：页面关闭/退出画布后，
+ * SSE 响应在服务端仍是"可写"状态（nginx 与浏览器复用长连接，close 事件不来），
+ * 于是这些连接永远删不掉，攒到 6 条后新命令随机落到死连接上，报「控制命令已取消或超时」。
+ *
+ * 现在按"这个连接还能不能干活"判，四条任一命中即摘：
+ *   ① 响应对象已毁 / 已结束（原有）
+ *   ② 从建立到现在超过 90 秒，但前端一次 state 都没上报过（正常页面 1 秒内必报）
+ *   ③ 超过 120 秒没有任何 state/result 上报（正常页面每有变化就报，静止也会随心跳保活）
+ *   ④ pending 已挂着超过 150 秒（前端 callControl 硬超时是 120s，超了必是死局）
+ */
+export function pruneStaleConnections() {
+  const now = Date.now();
+  for (const [id, connection] of connections) {
+    const res = connection.response;
+    const idleMs = now - connection.lastSeenAt;
+    const ageMs = now - connection.createdAt;
+    const pendingMs = connection.pending ? now - connection.pending.startedAt : 0;
+    const dead =
+      res.destroyed || res.writableEnded
+      || (ageMs > 90_000 && connection.lastSeenAt === connection.createdAt)
+      || idleMs > 120_000
+      || pendingMs > 150_000;
+    if (!dead) continue;
+    connections.delete(id);
+    try {
+      connection.pending?.finish({ error: "页面连接已失效，操作已取消" });
+      connection.signal.dispatchEvent?.(new Event("abort"));
+      res.end();
+    } catch { /* 忽略收尾异常 */ }
+  }
+}
+
+const pruneTimer = setInterval(pruneStaleConnections, 20_000);
+pruneTimer.unref?.();
+
+/**
+ * [2026-11-20 本机定制] 主动关闭一条控制连接。
+ *
+ * 为什么：页面刷新、换标签、切项目都会在服务端注册新 connectionId，
+ * 旧连接只要 SSE 不断就一直留在 Map 里；两条同项目连接会让 getConnection
+ * 直接抛「存在多个 Toonflow 页面」，而工具里没有关闭连接的出口，只能重启服务。
+ * 这里给出口工具一个最小实现：摘 Map → 结束 pending → 断 SSE → abort。
+ */
+export function closeConnection(id: string) {
+  const connection = connections.get(id);
+  if (!connection) return false;
+  connections.delete(id);
+  try {
+    connection.pending?.finish({ error: "连接已被控制命令关闭，操作已取消" });
+    connection.signal.dispatchEvent?.(new Event("abort"));
+  } catch { /* 旧连接收尾失败不影响关闭结果 */ }
+  try { connection.response.end(); } catch { /* 响应已结束则忽略 */ }
+  return true;
+}
+
 export function updateControlState(id: string, revision: number, state: ControlState) {
   const connection = getConnection(id)!;
+  connection.lastSeenAt = Date.now();   // [2026-11-10] 前端还活着的心跳证据
   if (revision <= connection.revision) return;
   connection.revision = revision;
   connection.state = state;
@@ -137,7 +217,7 @@ export function callControl(connectionId: string, name: string, args: Record<str
     };
     // ACT: A2A/MCP 的转写与 Agent 共用浏览器 ASR 超时，避免长音频在两分钟时被截断。
     const timer = name === "transcribeAudio" ? undefined : setTimeout(abort, name === "developPlugin" ? 360000 : 120000);
-    connection.pending = { id: callId, finish };
+    connection.pending = { id: callId, finish, startedAt: Date.now() };
     signal.addEventListener("abort", abort, { once: true });
     connection.response.write(`data: ${JSON.stringify({ type: "call", callId, name, args, directory })}\n\n`);
   });

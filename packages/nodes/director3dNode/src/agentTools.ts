@@ -96,7 +96,7 @@ function validateDraft(draft: Draft, complete = false) {
   for (const track of draft.plan.tracks ?? []) {
     const object = objects.get(track.objectId);
     if (!object) throw new Error(`tracks 引用了不存在的物体：${track.objectId}，删除物体时需同时删除其轨道`);
-    if (track.joint && object.objType !== "mannequin") throw new Error(`只有人偶支持关节轨道：${track.objectId} / ${track.joint}`);
+    if (track.joint && object.objType !== "mannequin" && object.objType !== "actor") throw new Error(`只有人偶支持关节轨道：${track.objectId} / ${track.joint}`);
   }
   draft.scene = scene;
   if (plan.success) draft.plan = plan.data;

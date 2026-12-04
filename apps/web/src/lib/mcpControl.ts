@@ -15,6 +15,26 @@ type WorkspaceControl = {
 };
 const workspaceControl = shallowRef<WorkspaceControl>();
 
+/**
+ * [2026-11-20 本机定制] 页面连接 id 按标签页复用，不再每次连接新生成。
+ * 为什么：断线重连、刷新、SSE 抖动都会走 connect()，原实现每次 crypto.randomUUID()，
+ * 服务端旧连接收不到 close 就永远留在 Map 里；同项目攒到两条后 getConnection 直接抛
+ * 「存在多个 Toonflow 页面」，所有控制命令全废。复用同一 id 后，服务端 connectControl
+ * 会先摘掉同 id 的旧连接，天然保持"一标签页一条"。
+ */
+function stableConnectionId() {
+  const key = "toonflow:mcpConnectionId";
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (existing && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(existing)) return existing;
+    const created = crypto.randomUUID();
+    sessionStorage.setItem(key, created);
+    return created;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
 export function registerWorkspaceControl(control: WorkspaceControl) {
   workspaceControl.value = control;
   onScopeDispose(() => { if (workspaceControl.value === control) workspaceControl.value = undefined; });
@@ -75,11 +95,12 @@ export function useMcpControl() {
     });
 
     async function connect() {
-      const connectionId = crypto.randomUUID();
+      const connectionId = stableConnectionId();
       const connection = new AbortController();
       const signal = AbortSignal.any([lifetime.signal, connection.signal]);
       const headers = { Authorization: `Bearer ${token}`, "x-toonflow-workspace": "1" };
       let revision = 0;
+      let keepalive: ReturnType<typeof setInterval> | undefined;
       async function post(path: "state" | "result", body: object, callSignal?: AbortSignal) {
         const response = await fetch(`/api/mcp/control/${path}`, {
           method: "POST", headers: { ...headers, "Content-Type": "application/json", "Accept-Language": locale.value },
@@ -178,6 +199,13 @@ export function useMcpControl() {
         stopState = watch(() => JSON.stringify(getState()), state => {
           void post("state", { state: JSON.parse(state) }).catch(error => { if (!signal.aborted) connection.abort(error); });
         }, { immediate: true, flush: "post" });
+        // ACT[2026-11-20 本机定制]: 静止页面 30 秒保活一次 state。
+        // 为什么：watch 只在状态变化时上报，页面开着不动就一次不报，
+        // 服务端 lastSeenAt 超过 120 秒即按僵尸摘掉 → 页面被迫重连 → 又注册一条新连接。
+        // 这条心跳让"页面还活着"有证据，prune 不再误杀静止页面。
+        keepalive = setInterval(() => {
+          void post("state", { state: getState() }).catch(() => { /* 心跳失败由 SSE 中断后的重连兜住 */ });
+        }, 30_000);
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let pending = "";
         let data: string[] = [];
@@ -206,6 +234,7 @@ export function useMcpControl() {
       } catch (error) {
         if (!signal.aborted) console.warn("MCP 控制连接已中断", error);
       } finally {
+        clearInterval(keepalive);
         stopState();
         connection.abort();
         if (!lifetime.signal.aborted) reconnect = setTimeout(() => void connect(), 3000);

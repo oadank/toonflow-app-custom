@@ -40,13 +40,39 @@
         <el-switch v-model="generateAudio" :disabled="disabled" aria-label="生成音频" />
       </div>
       <modelForm v-model="other" :rules="model?.rules" :disabled="disabled" />
+      <!-- [2026-11-27 本机定制] H3 打戏滑块：真·可拖动 dials，替换原来 other.dials 显示成 [object Object] 的文本框 -->
+      <template v-if="isH3Model">
+        <div class="dialsSection">
+          <button class="dialToggle" type="button" :aria-expanded="dialsOpen" aria-label="打戏滑块" @click="dialsOpen = !dialsOpen">
+            <span>打戏滑块</span>
+            <span class="dialToggleMeta">{{ activeDialCount }} 项 · {{ dialsOpen ? '收起' : '展开' }} <span class="dialArrow">{{ dialsOpen ? '▴' : '▾' }}</span></span>
+          </button>
+          <div v-show="dialsOpen" class="dialGrid">
+          <div v-for="dial in dialDefs" :key="dial.name" class="dialRow">
+            <div class="dialHead">
+              <span class="dialName">{{ dial.label }}</span>
+              <span class="dialVal">{{ dialValue(dial.name).toFixed(1) }}</span>
+            </div>
+            <el-slider
+              :model-value="dialValue(dial.name)"
+              :min="dial.min" :max="dial.max" :step="dial.step"
+              :disabled="disabled"
+              :format-tooltip="(v: number) => `${v.toFixed(1)}`"
+              @update:model-value="(v: number) => setDial(dial.name, v)"
+              aria-label="打戏滑块"
+            />
+          </div>
+          </div>
+          <div v-show="dialsOpen" class="dialHint">连招密度=默认；有台词别开风暴/气场；冲击帧恒定无效</div>
+        </div>
+      </template>
     </div>
   </el-popover>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { ElButton, ElPopover, ElSelect, ElOption, ElSwitch } from "element-plus";
+import { ElButton, ElPopover, ElSelect, ElOption, ElSwitch, ElSlider } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import modelForm from "@toonflow/node-shared/modelForm";
@@ -77,6 +103,34 @@ function resolutionsFor(value: number | undefined) {
 function ratioStyle(value: string) {
   const [width = 1, height = 1] = value.split(":").map(Number);
   return { width: `${16 * Math.min(width / height, 1)}px`, height: `${16 * Math.min(height / width, 1)}px` };
+}
+
+// [2026-11-27 本机定制] H3 打戏滑块
+const dialsOpen = ref(false);
+const isH3Model = computed(() => /(^|[\/:])h3-(video|ref-video)/.test(String(props.model?.id ?? "")) || /H3 视频/.test(String(props.model?.label ?? "")));
+// dial 名以 XDB/共享盘 models/loras/dials/ 实存文件为准（30个清单），combo_density 是自造已验证
+const dialDefs = [
+  { name: "h3_combo_density", label: "连招密度", min: -2, max: 2, step: 0.1 },
+  { name: "h3_motion", label: "动作幅度", min: -2, max: 2, step: 0.1 },
+  { name: "h3_impact_frame", label: "冲击帧", min: 0, max: 5, step: 0.1 },
+  { name: "h3_storm", label: "风暴沙尘", min: -2, max: 2, step: 0.1 },
+  { name: "h3_dramatic_light", label: "硬侧光", min: 0, max: 2, step: 0.1 },
+  { name: "h3_aura", label: "爆发气场", min: 0, max: 3, step: 0.1 },
+  { name: "h3_ink_wash", label: "水墨化", min: 0, max: 2, step: 0.1 },
+];
+function dialsArray(): Array<{ name: string; strength: number }> {
+  const raw = other.value?.dials;
+  return Array.isArray(raw) ? raw.filter((d: any) => d && typeof d.name === "string") : [];
+}
+function dialValue(name: string): number {
+  const hit = dialsArray().find((d) => d.name === name || d.name === `dials/${name}.safetensors` || d.name === `${name}.safetensors`);
+  return typeof hit?.strength === "number" ? hit.strength : 0;
+}
+const activeDialCount = computed(() => dialsArray().filter((d) => d.strength !== 0).length);
+function setDial(name: string, strength: number) {
+  const next = dialsArray().filter((d) => !(d.name === name || d.name === `dials/${name}.safetensors` || d.name === `${name}.safetensors`));
+  if (strength !== 0) next.push({ name, strength });
+  other.value = { ...(other.value ?? {}), dials: next };
 }
 </script>
 
@@ -150,6 +204,51 @@ function ratioStyle(value: string) {
     justify-content: space-between;
     margin-top: 14px;
     .sectionLabel { margin: 0; }
+  }
+
+  // [2026-11-27 本机定制] H3 打戏滑块
+  .dialsSection {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--el-border-color-lighter);
+    .dialToggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      height: 22px;
+      margin: 0 0 2px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--el-text-color-secondary);
+      font-size: 11px;
+      cursor: pointer;
+      &:hover { color: var(--el-text-color-primary); }
+      .dialToggleMeta { font-size: 10px; color: var(--el-text-color-placeholder); }
+      .dialArrow { color: var(--el-color-primary); }
+    }
+    .dialGrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 12px;
+      row-gap: 2px;
+    }
+    .dialRow { margin-bottom: 0; min-width: 0; }
+    .dialHead {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0;
+      line-height: 16px;
+      .dialName { color: var(--el-text-color-regular); font-size: 10px; }
+      .dialVal { color: var(--el-color-primary); font-size: 10px; font-variant-numeric: tabular-nums; }
+    }
+    :deep(.el-slider) { height: 18px; }
+    :deep(.el-slider__runway) { height: 3px; margin: 7px 0; }
+    :deep(.el-slider__bar) { height: 3px; }
+    :deep(.el-slider__button) { width: 10px; height: 10px; }
+    .dialHint { color: var(--el-text-color-placeholder); font-size: 9px; line-height: 1.4; margin-top: 6px; }
   }
 }
 </style>

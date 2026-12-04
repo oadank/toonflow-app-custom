@@ -291,6 +291,29 @@ function getConfig() {
 }
 
 nodeTools.register({
+  name: "setAudio",
+  description: "把工作区里已有的音频文件设为这个节点的输出（用外部已生成好的音乐替换本节点音频），path 用工作区相对路径",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^audio\/[a-zA-Z0-9.+-]+$/),
+  }),
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (uploading.value || busy.value) throw new Error("音频处理中，请稍后重试");
+    uploading.value = true;
+    try {
+      const content = await files.getWorkspaceFiles().read(path);
+      signal?.throwIfAborted();
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("音频不能为空且不能超过 100 MB");
+      outputs.value.audio = { dataType: "AUDIO", value: { url: path, mimeType } };
+      return outputs.value.audio;
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
+
+nodeTools.register({
   name: "getConfig",
   description: "读取此音频生成节点的配置、自定义配置 other、可选音频模型、语种、采样率、输出格式与输入数量限制，models 中的 rules 声明自定义字段，不含密钥；文本不限，图片与音频互斥且合计最多一个，具体模型能力由供应商校验",
   parameters: z.strictObject({}),

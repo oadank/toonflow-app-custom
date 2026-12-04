@@ -8,11 +8,11 @@
     </button>
   </nodeSkeleton>
   <sceneEditor v-if="editing" v-model:anchors="anchors" v-model:prompt="prompt" v-model:model="model" v-model:lighting="lighting" v-model:sceneSettings="sceneSettings"
-    :scene="scene" :result="selectedPlan" :models="models" :modelsLoading="modelsLoading" :addingMannequin="addingMannequin"
+    :scene="scene" :result="selectedPlan" :models="models" :modelsLoading="modelsLoading" :addingMannequin="addingMannequin" :addingActor="addingActor"
     :plans="plans" :selectedPlanId="data.selectedPlanId ?? ''" :tasks="tasks"
     :exportingVideo="exportingVideo" :exportingImage="exportingImage" :exportProgress="exportProgress"
-    @exportVideo="exportVideo" @exportImage="exportImage" @addMannequin="addMannequin"
-    @selectPlan="data.selectedPlanId = $event" @loadModels="loadModels" @generate="generate" @editInstruction="setPrompt" @close="editing = false">
+    @exportVideo="exportVideo" @exportImage="exportImage" @addMannequin="addMannequin" @addActor="addActor"
+    @selectPlan="data.selectedPlanId = $event" @loadModels="loadModels" @generate="generate" @editInstruction="setPrompt" @updateObjectPosition="updateObjectPosition" @close="editing = false">
     <template #input>
       <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
       <promptInput v-model="promptModel" v-model:text="prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" />
@@ -31,7 +31,7 @@ import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
 import promptInput from "@toonflow/node-shared/promptInput";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import sceneEditor from "./sceneEditor.vue";
-import { capturePreview, sceneSchema, createEmptyScene, createMannequinObject, createStage, disposeStage, getSceneLighting, type LightingSettings, type SceneDocument, type SceneSettings } from "./scene";
+import { capturePreview, sceneSchema, createEmptyScene, createMannequinObject, createActorObject, createStage, disposeStage, getSceneLighting, type LightingSettings, type SceneDocument, type SceneSettings } from "./scene";
 import { createDirectorDraft } from "./agentTools";
 import { directorPrompt } from "./agentPrompt";
 import { anchorSchema, prepareMotion, sampleMotion, type CameraAnchor } from "./motion";
@@ -92,6 +92,7 @@ let previewVersion = 0;
 const modelLoading = ref(true);
 const modelError = ref("");
 const addingMannequin = ref(false);
+const addingActor = ref<"male" | "female" | null>(null);
 let modelSaving = Promise.resolve();
 let disposed = false;
 onBeforeUnmount(() => { disposed = true; exportController.abort(new Error("导演节点已关闭，导出已停止")); });
@@ -155,8 +156,8 @@ async function addMannequin() {
       if (disposed) return;
       const current = scene.value;
       const object = createMannequinObject(crypto.randomUUID());
-      const mannequins = current.objectList.filter(item => item.objType === "mannequin");
-      object.position.x = mannequins.length ? Math.max(...mannequins.map(item => item.position.x)) + 1 : 0;
+      const humans = current.objectList.filter(item => item.objType === "mannequin" || item.objType === "actor");
+      object.position.x = humans.length ? Math.max(...humans.map(item => item.position.x)) + 1.2 : 0;
       const nextScene: SceneDocument = { ...current, objectList: [...current.objectList, object] };
       if (!current.objectList.length) {
         nextScene.sceneConfig = {
@@ -177,6 +178,66 @@ async function addMannequin() {
     if (!disposed) ElMessage.error(error instanceof Error ? error.message : "人偶添加失败");
   } finally {
     addingMannequin.value = false;
+  }
+}
+
+async function updateObjectPosition(id: string, position: { x: number; y: number; z: number }) {
+  if (modelLoading.value || modelError.value || exportingVideo.value || exportingImage.value || tasks.value.some(task => !task.error)) return;
+  try {
+    const workspaceFiles = files.getWorkspaceFiles();
+    const saving = modelSaving.then(async () => {
+      if (disposed) return;
+      const current = scene.value;
+      const target = current.objectList.find(item => item.threeJsonId === id);
+      if (!target || (target.position.x === position.x && target.position.y === position.y && target.position.z === position.z)) return;
+      const nextScene: SceneDocument = {
+        ...current,
+        objectList: current.objectList.map(item => item.threeJsonId === id ? { ...item, position } : item),
+      };
+      const value: ModelDocument = { ...modelDocument.value, scene: sceneSchema.parse(nextScene) };
+      const path = await writeModel(workspaceFiles, value);
+      if (disposed) return;
+      modelDocument.value = value;
+      data.value.modelPath = path;
+    });
+    modelSaving = saving.catch(() => {});
+    await saving;
+  } catch (error) {
+    if (!disposed) ElMessage.error(error instanceof Error ? error.message : "物体位置保存失败");
+  }
+}
+
+async function addActor(kind: "male" | "female") {
+  if (modelLoading.value || modelError.value || addingMannequin.value || addingActor.value || exportingVideo.value || exportingImage.value || tasks.value.some(task => !task.error)) return;
+  addingActor.value = kind;
+  try {
+    const workspaceFiles = files.getWorkspaceFiles();
+    const saving = modelSaving.then(async () => {
+      if (disposed) return;
+      const current = scene.value;
+      const object = createActorObject(crypto.randomUUID(), kind);
+      const humans = current.objectList.filter(item => item.objType === "mannequin" || item.objType === "actor");
+      object.position.x = humans.length ? Math.max(...humans.map(item => item.position.x)) + 1.2 : 0;
+      const nextScene: SceneDocument = { ...current, objectList: [...current.objectList, object] };
+      if (!current.objectList.length) {
+        nextScene.sceneConfig = {
+          ...current.sceneConfig,
+          camera: { ...current.sceneConfig.camera, position: { x: 3, y: 2.2, z: 4 } },
+          controls: { target: { x: 0, y: 0.9, z: 0 } },
+        };
+      }
+      const value: ModelDocument = { ...modelDocument.value, scene: sceneSchema.parse(nextScene) };
+      const path = await writeModel(workspaceFiles, value);
+      if (disposed) return;
+      modelDocument.value = value;
+      data.value.modelPath = path;
+    });
+    modelSaving = saving.catch(() => {});
+    await saving;
+  } catch (error) {
+    if (!disposed) ElMessage.error(error instanceof Error ? error.message : "骨骼人偶添加失败");
+  } finally {
+    addingActor.value = null;
   }
 }
 

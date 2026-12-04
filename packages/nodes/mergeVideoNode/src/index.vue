@@ -27,7 +27,10 @@
       <el-progress v-if="working" :percentage="100" :indeterminate="true" :duration="2" :show-text="false" />
       <div v-if="error" class="errText">{{ error }}</div>
       <div v-if="previewUrl" class="okLine">✓ 合并完成：{{ outputName }}</div>
-      <video v-if="previewUrl" class="previewBox" :src="previewUrl" controls />
+      <div v-if="previewUrl" class="previewWrap" title="点击看大窗播放" @click.stop="openBig">
+        <video class="previewBox" :src="previewUrl" preload="metadata" muted playsinline />
+        <div class="previewHint">⤢ 点击看大窗</div>
+      </div>
       <div v-if="previewUrl" class="outActions">
         <el-button type="success" size="small" plain @click.stop="download">下载成片</el-button>
         <el-button size="small" plain @click.stop="openFolder">打开文件夹</el-button>
@@ -35,14 +38,23 @@
       <div class="tipLine">按 1→2→3 顺序硬切拼接；规格不一致会自动统一重编码</div>
     </div>
   </nodeSkeleton>
+
+  <!-- 成片大窗：盖在整个画布之上（z-index 3000 与全站灯箱一致），不动画布视图和节点状态。
+       点空白 / 按 Esc / 点右上角 × 关闭。 -->
+  <teleport to="body">
+    <div v-if="bigVisible" class="videoOverlay" @pointerdown.self="closeBig" @wheel.prevent>
+      <video class="bigVideo" :src="previewUrl" controls autoplay playsinline @pointerdown.stop @click.stop />
+      <button class="bigClose" type="button" title="关闭" aria-label="关闭" @click.stop="closeBig">×</button>
+    </div>
+  </teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from "vue";
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { IconArrowsJoin } from "@tabler/icons-vue";
 import { ElButton, ElProgress, ElMessage } from "element-plus";
 import { useVueFlow } from "@vue-flow/core";
-import { nodeSkeleton, useNode, useNodeInputs, useNodeFfmpeg, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
+import { nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeFfmpeg, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 
 defineOptions({
   inheritAttrs: false,
@@ -166,6 +178,20 @@ const readyList = computed(() => SLOTS
   .map(url => String(url)));
 const canMerge = computed(() => readyList.value.length >= 2 && !working.value);
 
+// [2026-11-20 老大令] 合并动作暴露成节点函数 node:merge —— Agent 可从 MCP 直接触发，
+// 不必跑到界面上点按钮。无参：按 in1→in20 的连线顺序合并已接满的段，带原声。
+nodeTools.register({
+  name: "merge",
+  description: "按 in1→in20 的连线顺序，把这台合并节点上已连接的视频硬切拼接成一条带原声的成片",
+  parameters: z.strictObject({}),
+  async execute() {
+    if (!canMerge.value) throw new Error(error.value || `可合并的段不足（当前 ${readyList.value.length} 段，至少 2 段）`);
+    await merge();
+    if (error.value) throw new Error(error.value);
+    return { url: merged.value?.url ?? "", mimeType: merged.value?.mimeType ?? "video/mp4" };
+  },
+});
+
 // [2026-11-05 老大令] 合并完成后重开画布，预览要还在。
 // 原来 merged 只在内存里，重开就空 → 预览没了（outputs.video 其实已经持久化）。
 // 现在以 outputs.video 兜底：内存有就用内存（刚合完，最新），否则用已存下来的成片。
@@ -179,6 +205,25 @@ const outputName = computed(() => mergedSource.value?.url.split(/[\\/]/).at(-1))
 const previewUrl = files.useFileUrl(mergedSource as any, (e: unknown) => {
   error.value = String((e as any)?.message || e);
 });
+
+/**
+ * [2026-11-10 老大令] 成片要看大屏：点节点里的小预览 → 悬浮层大窗播放。
+ * 遮盖层挂在 body（teleport），不动 vue-flow 的视图/选中状态，关掉就回原样。
+ * 视觉与关闭手感对齐全站灯箱 imageLightbox（z-index 3000、点空白关、Esc 关）。
+ */
+const bigVisible = ref(false);
+function openBig() {
+  if (!mergedSource.value?.url) return;
+  bigVisible.value = true;
+}
+function closeBig() {
+  bigVisible.value = false;
+}
+function onBigKey(e: KeyboardEvent) {
+  if (e.key === "Escape" && bigVisible.value) closeBig();
+}
+onMounted(() => window.addEventListener("keydown", onBigKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onBigKey));
 
 function download() {
   const url: any = (previewUrl as any)?.value ?? previewUrl;
@@ -227,11 +272,35 @@ async function merge() {
     const out = `merged_${Date.now()}.mp4`;
     // 🔴 ffmpeg() 返回的是「工厂」，再调一次才是命令对象（factory() 无参 = 不带输入）
     const factory: any = await ffmpeg();
+
+    // 🔴 [2026-11-15 老大定] 输出规格**跟随输入里最大的那一段**，不写死。
+    // 写死 1920×1088 → 2K/4K 素材被缩回 1080p（放大的钱白花）；
+    // 写死 3640×2048 → H3 原生小片（960×544）被无故放大成 4K（文件虚胖、编码翻倍）。
+    // 所以先 ffprobe 每段，取像素量最大的那段当输出规格；一个都探不到才回落 1920×1088。
+    // 缩放一律 decrease + pad = 等比缩放 + 补齐，**不裁切**，不丢画面边缘像素。
+    const probe = (src: string) =>
+      new Promise<{ w: number; h: number; fps: number } | null>((resolve) => {
+        try {
+          const cmd: any = factory(src);
+          cmd.ffprobe((err: any, data: any) => {
+            if (err) return resolve(null);
+            const st = (data?.streams || []).find((x: any) => x.width && x.height);
+            if (!st) return resolve(null);
+            const [n, d] = String(st.r_frame_rate || "25/1").split("/").map(Number);
+            resolve({ w: Number(st.width), h: Number(st.height), fps: d ? n / d : 25 });
+          });
+        } catch {
+          resolve(null);
+        }
+      });
+    const probed = (await Promise.all(list.map(probe))).filter(Boolean) as { w: number; h: number; fps: number }[];
+    const base = probed.length ? probed.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b)) : null;
+    const even = (v: number, fb: number) => (Number.isFinite(v) && v > 0 ? Math.round(v / 2) * 2 : fb);
+    const W = even(base?.w ?? 0, 1920), H = even(base?.h ?? 0, 1088);
+    const FPS = base && base.fps > 0 ? Math.round(base.fps) : 25;
+
     const command: any = factory(list[0]);
     for (const src of list.slice(1)) command.addInput(src);
-    // 🔴 必须跟 Toonflow 出片同规格：H3 原生 960×544@24fps 经 RIFE 2x + 放大 2x 已是
-    // 1920×1088@48fps。早期版本这里写死 960×544/24，等于把高清片降质重编码（老大抓到）。
-    const W = 1920, H = 1088, FPS = 48;
     const filters: string[] = [];
     list.forEach((_, i) => {
       filters.push(`[${i}:v]scale=w=${W}:h=${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,fps=${FPS},setsar=1[v${i}]`);
@@ -242,7 +311,7 @@ async function merge() {
       .complexFilter(filters)
       .outputOptions("-map", "[outv]", "-map", "[outa]")
       .videoCodec("libx264")
-      .outputOptions("-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p")
+      .outputOptions("-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p")
       .audioCodec("aac")
       .audioBitrate("192k")
       .outputOptions("-movflags", "+faststart");
@@ -275,7 +344,55 @@ async function merge() {
 .outActions { display: flex; gap: 6px; margin-top: 4px; }
 .outActions .el-button { flex: 1; margin: 0; }
 .okLine { font-size: 11px; color: #34d399; word-break: break-all; }
-.previewBox { width: 100%; border-radius: 6px; margin-top: 4px; }
+/* 小预览 = 可点击的入口；hover 出现「点击看大窗」，不挡 controls（内联已不带原生控件，控制都放大窗里） */
+.previewWrap { position: relative; margin-top: 4px; cursor: zoom-in; line-height: 0; }
+.previewBox { display: block; width: 100%; border-radius: 6px; background: #000; }
+.previewHint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 45%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  opacity: 0;
+  transition: opacity .12s;
+  pointer-events: none;
+}
+.previewWrap:hover .previewHint { opacity: 1; }
+
+/* 大窗（teleport 到 body，覆盖整个画布；视觉口径对齐全站灯箱） */
+.videoOverlay { position: fixed; inset: 0; z-index: 3000; background: rgb(8 10 14 / 94%); }
+.bigVideo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(1200px, 90vw);
+  max-height: 82vh;
+  border-radius: 10px;
+  background: #000;
+}
+.bigClose {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+}
+.bigClose:hover { background: rgb(255 255 255 / 22%); }
 .tipLine { color: #6b7280; font-size: 11px; margin-top: 2px; }
 
 /* 插入段：顶部常驻入口 + 每段 hover 出现的前插按钮 */

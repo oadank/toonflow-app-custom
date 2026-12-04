@@ -41,6 +41,31 @@ export function createQuestionContext(cwd: string, send: (event: Extract<AgentEv
   };
 }
 
+// —— codebuddy 引擎的提问通道 ——
+// codebuddy CLI 在 -p（非交互）模式下不提供 AskUserQuestion 工具，实测即使不传
+// --disallowedTools 也会回「Tool AskUserQuestion does not exist in the current tool set」。
+// 所以由 MCP 的 askUser 工具把问题转给同目录正在跑的 codebuddy 轮次，复用上面这套
+// 面板与 /api/agent/answer 答题链路。
+export type ExternalAsker = (request: QuestionRequest, signal?: AbortSignal) => Promise<QuestionAnswer>;
+const externalAskers = new Map<string, ExternalAsker>();
+
+export function registerExternalAsker(cwd: string, ask: ExternalAsker) {
+  externalAskers.set(cwd, ask);
+  return () => { if (externalAskers.get(cwd) === ask) externalAskers.delete(cwd); };
+}
+
+export async function askExternal(cwd: string | undefined, request: QuestionRequest, signal?: AbortSignal) {
+  let ask: ExternalAsker | undefined;
+  if (cwd) ask = externalAskers.get(cwd);
+  else if (externalAskers.size === 1) ask = [...externalAskers.values()][0];
+  if (!ask) {
+    throw new Error(cwd
+      ? "当前目录没有正在运行的对话可以提问，提问只在 codebuddy 引擎执行期间有效"
+      : "有多个对话在运行，请用 target.directory 指明目录后再提问");
+  }
+  return ask(request, signal);
+}
+
 export function answerQuestion(cwd: string, callId: string, response: { answer?: string; values?: unknown; cancelled?: boolean; skipped?: boolean }, local = false) {
   const pending = pendingQuestions.get(callId);
   if (!pending || pending.cwd !== cwd) throw Object.assign(new Error("提问不存在或已结束"), { status: 404 });

@@ -4,6 +4,7 @@ import { getObjectByThreeJsonId, type SceneRuntime } from "threejson/core";
 import { sceneSchema, updateSunShadow } from "./scene";
 import { cameraFramesSchema } from "./motion";
 import { mannequinJoints } from "./mannequin";
+import { ACTOR_JOINTS } from "./actor";
 
 const vector = sceneSchema.shape.objectList.element.shape.position;
 export const directorPlanSchema = z.strictObject({
@@ -11,7 +12,7 @@ export const directorPlanSchema = z.strictObject({
   duration: z.number().min(0.2).max(300),
   tracks: z.array(z.strictObject({
     objectId: z.string().trim().min(1).max(100),
-    joint: z.enum(mannequinJoints).describe("仅人偶关节动画填写；不填时控制整个物体").optional(),
+    joint: z.enum([...mannequinJoints, ...ACTOR_JOINTS] as [string, ...string[]]).describe("仅人偶关节动画填写；不填时控制整个物体").optional(),
     frames: z.array(z.strictObject({
       time: z.number().min(0).max(300),
       position: vector.optional(),
@@ -53,12 +54,18 @@ export function prepareSceneAnimation(runtime: SceneRuntime, value: DirectorPlan
   const tracks = animation.tracks.flatMap(track => {
     const root = getObjectByThreeJsonId(track.objectId, runtime.scene);
     if (!root) throw new Error(`场景中找不到动画物体：${track.objectId}`);
-    if (track.joint && root.userData.objJson?.objType !== "mannequin") throw new Error(`只有人偶支持关节动画：${track.objectId}`);
+    const objType = root.userData.objJson?.objType;
+    if (track.joint && objType !== "mannequin" && objType !== "actor") throw new Error(`只有人偶支持关节动画：${track.objectId}`);
     const object = track.joint ? root.getObjectByName(track.joint) : root;
     if (!object) throw new Error(`场景中找不到人偶关节：${track.joint}`);
     const times = track.frames.map(frame => frame.time);
+    // 骨骼人偶有关节绑定姿态(rest)，动画四元数要叠在 rest 上；低模人偶 rest=identity 直接写。
+    const rest = objType === "actor" ? ((object.userData.restQuat as Quaternion | undefined) ?? object.quaternion.clone()) : undefined;
     return [
-      new QuaternionKeyframeTrack(`${object.uuid}.quaternion`, times, track.frames.flatMap(frame => new Quaternion().setFromEuler(new Euler(frame.rotation.x, frame.rotation.y, frame.rotation.z)).toArray())),
+      new QuaternionKeyframeTrack(`${object.uuid}.quaternion`, times, track.frames.flatMap(frame => {
+        const dq = new Quaternion().setFromEuler(new Euler(frame.rotation.x, frame.rotation.y, frame.rotation.z));
+        return (rest ? rest.clone().multiply(dq) : dq).toArray();
+      })),
       ...(["position", "scale"] as const).filter(property => track.frames.some(frame => frame[property])).map(property =>
         new VectorKeyframeTrack(`${object.uuid}.${property}`, times, track.frames.flatMap(frame => {
           const value = frame[property] ?? object[property];
