@@ -7,7 +7,7 @@
     :bottomVisible="node.selected && (lightingVisible || multiAngleVisible || editor?.mode === 'inpaint')"
     :bottomWidth="660"
     topWidth="max-content"
-    :downloadUrl="outputFile ? previewUrl : '"
+    :downloadUrl="outputFile ? previewUrl : ''"
     :viewImage="imagePreviewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     @fullscreen="previewVisible = true"
