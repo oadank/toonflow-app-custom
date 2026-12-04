@@ -121,7 +121,7 @@ export const appOperations: {
     name: "renameAsset", description: "在全局素材库移动或重命名文件、文件夹，不覆盖已有目标。", method: "POST", path: "/api/assets/rename", parameters: z.strictObject({ path, target: path }),
   },
   {
-    name: "removeAsset", description: "从全局素材库删除文件或空文件夹，不递归删除内容。", method: "DELETE", path: "/api/assets/remove", parameters: z.strictObject({ path }),
+    name: "removeAsset", description: "从全局素材库删除文件或文件夹，文件夹连同其中内容递归删除。", method: "DELETE", path: "/api/assets/remove", parameters: z.strictObject({ path }),
   },
   {
     name: "readAsset", description: "读取不超过 20 MB 的全局素材文件，返回 base64 和 MIME 类型。", method: "GET", path: "/api/assets/read", parameters: z.strictObject({ path }),
@@ -143,7 +143,7 @@ export const appOperations: {
   },
 ];
 
-export type InstallDetails = { name: string; type: string; version?: string; source: string; overwrite?: boolean };
+export type InstallDetails = { name: string; type: string; version?: string; source: string; overwrite?: boolean; terminal?: boolean };
 
 export async function runAppOperation(name: string, parameters: Record<string, unknown>, signal: AbortSignal, confirmInstall: (details: InstallDetails) => Promise<AbortSignal>): Promise<unknown> {
   const operation = appOperations.find(item => item.name === name);
@@ -159,13 +159,13 @@ export async function runAppOperation(name: string, parameters: Record<string, u
     const displayName = provider?.fileName ?? fileName ?? decodeURIComponent(url?.pathname.split("/").at(-1) ?? "");
     if (!displayName) throw new Error("请选择文件或填写远端地址");
     const force = args.force === true;
-    const installSignal = await confirmInstall({ name: displayName, type, version: provider?.version, source: url ? url.origin + url.pathname : "MCP", overwrite: force });
+    const installSignal = await confirmInstall({ name: displayName, type, version: provider?.version, source: url ? url.origin + url.pathname : "MCP", overwrite: force, terminal: provider?.terminal });
     installSignal.throwIfAborted();
     if (url) return installRemotePlugin(type, url.href, fileName, force, undefined, installSignal);
     if (type === "node") return installNode(displayName, source, force, undefined, installSignal);
     if (type === "tool") return installTool(displayName, source, force, undefined, installSignal);
     if (type === "skill") return installSkill(displayName, Buffer.from(args.base64 as string, "base64"), force, undefined, installSignal);
-    return addMediaProvider(source, installSignal);
+    return addMediaProvider(source, installSignal, provider?.terminal);
   }
   const origin = getMcpRuntime().appOrigin;
   if (!origin) throw new Error("Toonflow 服务尚未就绪");

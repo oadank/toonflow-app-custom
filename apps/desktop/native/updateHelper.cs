@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -27,6 +26,47 @@ internal static class updateHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct startupInfo
+    {
+        public int cb;
+        public string reserved, desktop, title;
+        public int x, y, width, height, columns, rows, fillAttribute, flags;
+        public short showWindow, reservedSize;
+        public IntPtr reservedData, standardInput, standardOutput, standardError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct processInformation
+    {
+        public IntPtr process, thread;
+        public int processId, threadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string directory, ref startupInfo startup, out processInformation information);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, [MarshalAs(UnmanagedType.Bool)] out bool result);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(IntPtr job, int informationClass, IntPtr information, int length, IntPtr returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(IntPtr thread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -37,7 +77,7 @@ internal static class updateHelper
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), outputEncoding) { AutoFlush = true });
         Console.SetError(new StreamWriter(Console.OpenStandardError(), outputEncoding) { AutoFlush = true });
         if (installerOutput) Console.Write("\uFEFF");
-        if (args.Length > 0 && (args[0] == "--ensure-archive-tool" || args[0] == "--read-archive-info" || args[0] == "--extract-install"))
+        if (args.Length > 0 && (args[0] == "--read-archive-info" || args[0] == "--extract-install"))
             return archiveCommand(args);
         string root = null, transaction = null, version = null, hash = null, planPath = null;
         bool quiet = Array.IndexOf(args, "--quiet") >= 0;
@@ -107,7 +147,7 @@ internal static class updateHelper
                         throw new InvalidOperationException("更新包 SHA-256 校验失败。");
                 archiveStream.Position = 0;
                 string archiveRoot = validateTar(archiveStream);
-                string tar = ensureArchiveTool(root, false);
+                string tar = systemTar();
                 if (!CreateDirectoryW(stage, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建独立的更新暂存目录。");
                 ensurePlainPath(stage);
                 extract(tar, archive, stage, archiveRoot);
@@ -195,7 +235,7 @@ internal static class updateHelper
 
     private static void spawnScheduledUpdate(string executable, string planPath, bool quiet)
     {
-        // ACT: breakaway 成功仍可能留在外层 Job，统一由当前用户的任务服务启动；不提权、不设置触发器。
+        // ACT: breakaway 成功仍可能留在外层 Job，优先由当前用户的任务服务启动；不提权、不设置触发器。
         string taskName = scheduledTaskName(planPath);
         string stage = "identity", sid = "unknown";
         bool administratorToken = false;
@@ -247,8 +287,62 @@ internal static class updateHelper
                     detail += "\n更新任务清理失败（HRESULT=0x" + cleanupError.HResult.ToString("X8") + "）：" + cleanupError.Message;
                 }
             }
+            else
+            {
+                // 任务未注册（策略、安全软件或任务目录权限拒绝）时服务不可能已接收，可安全改走脱离 Job 的子进程。
+                try
+                {
+                    spawnBreakawayUpdate(executable, planPath, quiet);
+                    return;
+                }
+                catch (Exception fallbackError)
+                {
+                    detail += "\n脱离 Job 直接启动也失败（HRESULT=0x" + fallbackError.HResult.ToString("X8") + "）：" + fallbackError.Message;
+                }
+            }
             // Run 报错也可能已被服务接收；由宿主撤销原计划，不在这里盲目重发或改用普通子进程。
             throw new InvalidOperationException(detail, error);
+        }
+    }
+
+    private static void spawnBreakawayUpdate(string executable, string planPath, bool quiet)
+    {
+        // 挂起创建，确认已脱离宿主的 Job 后才恢复；外层 Job 禁止脱离或仍在宿主 Job 内时终止子进程并报错。
+        var startup = new startupInfo { cb = Marshal.SizeOf(typeof(startupInfo)) };
+        var commandLine = new StringBuilder(quote(executable) + " --apply-update " + quote(planPath) + (quiet ? " --quiet" : ""));
+        processInformation child;
+        const uint createSuspended = 0x00000004, createBreakawayFromJob = 0x01000000;
+        if (!CreateProcessW(executable, commandLine, IntPtr.Zero, IntPtr.Zero, false, createSuspended | createBreakawayFromJob,
+            IntPtr.Zero, Path.GetDirectoryName(executable), ref startup, out child))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        bool resumed = false;
+        IntPtr list = IntPtr.Zero;
+        try
+        {
+            bool inJob;
+            if (!IsProcessInJob(Process.GetCurrentProcess().Handle, IntPtr.Zero, out inJob))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法确认更新助手的 Job 状态。");
+            if (inJob)
+            {
+                // ACT: hJob 为空时读取当前进程最内层的 Job，即宿主退出时一并结束的 Job；更外层与 Toonflow 无关的 Job 允许保留。
+                // 列表上限 4096 个进程，超出或读取失败都按失败处理，不冒险交接。
+                int size = 8 + 4096 * IntPtr.Size;
+                list = Marshal.AllocHGlobal(size);
+                if (!QueryInformationJobObject(IntPtr.Zero, 3, list, size, IntPtr.Zero)) // JobObjectBasicProcessIdList
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "无法读取宿主 Job 的进程列表。");
+                for (int index = Marshal.ReadInt32(list, 4) - 1; index >= 0; index--)
+                    if (Marshal.ReadIntPtr(list, 8 + index * IntPtr.Size).ToInt64() == child.processId)
+                        throw new InvalidOperationException("更新助手未能脱离宿主的 Job，宿主退出时会被一并结束。");
+            }
+            if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法恢复更新助手。");
+            resumed = true;
+        }
+        finally
+        {
+            if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
+            if (!resumed) TerminateProcess(child.process, 1);
+            CloseHandle(child.thread);
+            CloseHandle(child.process);
         }
     }
 
@@ -396,22 +490,16 @@ internal static class updateHelper
         try
         {
             int count = args.Length - (quiet ? 1 : 0);
-            if ((quiet && args[args.Length - 1] != "--quiet")
-                || count != (args[0] == "--ensure-archive-tool" ? 2 : args[0] == "--read-archive-info" ? 4 : 3))
+            if ((quiet && args[args.Length - 1] != "--quiet") || count != (args[0] == "--read-archive-info" ? 4 : 3))
                 throw new InvalidOperationException("更新助手参数无效。");
             string installRoot = fullPath(args[1]);
             ensurePlainPath(installRoot);
             if (!Directory.Exists(installRoot)) throw new DirectoryNotFoundException("安装目录不存在。");
-            if (args[0] == "--ensure-archive-tool")
-            {
-                Console.WriteLine(ensureArchiveTool(installRoot, true));
-                return 0;
-            }
             string archive = fullPath(args[2]);
             if (!inside(archive, Path.Combine(installRoot, "self-extraction")))
                 throw new InvalidOperationException("更新包不属于此安装目录。");
             ensurePlainPath(archive);
-            string tool = ensureArchiveTool(installRoot, false);
+            string tar = systemTar();
             using (var stream = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (args[0] == "--read-archive-info")
@@ -419,9 +507,20 @@ internal static class updateHelper
                     string member = args[3];
                     if (!Regex.IsMatch(member, "^[a-zA-Z0-9_-]+/Resources/version\\.json$"))
                         throw new InvalidOperationException("更新元数据路径无效。");
-                    string output = runArchiveTool(tool, samePath(tool, systemTar())
-                        ? "-xOf " + quote(archive) + " " + quote(member)
-                        : "x -so -ttar -spd " + quote(archive) + " " + quote(member), 60000);
+                    string output;
+                    if (tar != null) output = runArchiveTool(tar, "-xOf " + quote(archive) + " " + quote(member), 60000);
+                    else
+                    {
+                        MemoryStream content = null;
+                        validateTar(stream, (name, directory, size) =>
+                        {
+                            if (directory || name != member) return null;
+                            if (size > 65536) throw new InvalidOperationException("更新元数据过大。");
+                            return content = new MemoryStream();
+                        });
+                        if (content == null) throw new FileNotFoundException("更新包缺少版本信息：" + member);
+                        output = utf8.GetString(content.ToArray());
+                    }
                     if (utf8.GetByteCount(output) > 65536) throw new InvalidOperationException("更新元数据过大。");
                     Console.Write(output);
                 }
@@ -431,7 +530,7 @@ internal static class updateHelper
                     string app = Path.Combine(installRoot, "app");
                     ensurePlainPath(app);
                     Directory.CreateDirectory(app);
-                    extract(tool, archive, app, archiveRoot);
+                    extract(tar, archive, app, archiveRoot);
                 }
             }
             return 0;
@@ -444,15 +543,11 @@ internal static class updateHelper
         }
     }
 
+    // 系统没有 tar.exe（旧版或精简版 Windows）时返回 null，由内置解包接手。
     private static string systemTar()
     {
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32", "tar.exe");
-    }
-
-    private static string ensureArchiveTool(string root, bool download)
-    {
-        string tar = systemTar();
         try
         {
             if ((File.GetAttributes(tar) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
@@ -461,88 +556,7 @@ internal static class updateHelper
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
-        // ACT: 优先使用系统原生 tar；缺失时 ARM64 沿用 Windows 11 的 x64 仿真运行已校验的 7-Zip。
-        string directory = Path.Combine(root, "runtime", "sevenZip");
-        string tool = Path.Combine(directory, "sevenZip.exe");
-        if (archiveToolReady(directory)) return tool;
-        if (!download) throw new FileNotFoundException("未找到可用的解压工具，请重新准备安装或更新。");
-        string mutexName;
-        using (var sha = SHA256.Create()) mutexName = BitConverter.ToString(sha.ComputeHash(utf8.GetBytes(root.ToUpperInvariant()))).Replace("-", "");
-        using (var mutex = new Mutex(false, "Local\\ToonflowArchiveTool-" + mutexName))
-        {
-            bool locked = false;
-            string temporary = null;
-            var timer = Stopwatch.StartNew();
-            try
-            {
-                try { locked = mutex.WaitOne(600000); }
-                catch (AbandonedMutexException) { locked = true; }
-                if (!locked) throw new InvalidOperationException("等待解压工具下载超时，请重试。");
-                if (archiveToolReady(directory)) return tool;
-                string runtime = Path.GetDirectoryName(directory);
-                ensurePlainPath(runtime);
-                Directory.CreateDirectory(runtime);
-                temporary = Path.Combine(runtime, "sevenZip" + Guid.NewGuid().ToString("N"));
-                if (!CreateDirectoryW(temporary, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建解压工具暂存目录。");
-                ensurePlainPath(temporary);
-                string bootstrap = Path.Combine(temporary, "bootstrap.exe");
-                string package = Path.Combine(temporary, "extra.7z");
-                downloadArchiveFile("https://github.com/ip7z/7zip/releases/download/26.05/7zr.exe", bootstrap, 602624,
-                    "9bf582b894dfa665f852d7e9112b02290a1c303c2d95a21fcdc41ffcb03143b7", timer);
-                downloadArchiveFile("https://github.com/ip7z/7zip/releases/download/26.05/7z2605-extra.7z", package, 1763900,
-                    "f27a8f103c84785026edcba1f67faf1357225df9d19ddb0b7760d55947141bc7", timer);
-                string copying = Path.Combine(temporary, "copying.txt");
-                downloadArchiveFile("https://raw.githubusercontent.com/ip7z/7zip/26.05/DOC/copying.txt", copying, 26530,
-                    "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551", timer);
-                string unpack = Path.Combine(temporary, "package");
-                Directory.CreateDirectory(unpack);
-                runArchiveTool(bootstrap, "x -y -spd -bso0 -bsp0 " + quote(package) + " -o" + quote(unpack) + " x64/7za.exe License.txt", 60000);
-                ensurePlainTree(unpack);
-                string extracted = Path.Combine(unpack, "x64", "7za.exe");
-                if (!fileMatches(extracted, "7ddf0a3bc451e166679296be630d6f0573eb386159c04184761c43020c484291"))
-                    throw new InvalidOperationException("解压工具 SHA-256 校验失败。");
-                string license = Path.Combine(unpack, "License.txt");
-                if (!File.Exists(license) || new FileInfo(license).Length == 0 || new FileInfo(license).Length > 65536)
-                    throw new InvalidOperationException("解压工具许可证缺失。");
-                ensurePlainPath(directory);
-                Directory.CreateDirectory(directory);
-                publishArchiveFile(copying, Path.Combine(directory, "copying.txt"));
-                publishArchiveFile(license, Path.Combine(directory, "license.txt"));
-                publishArchiveFile(extracted, tool);
-                return tool;
-            }
-            finally
-            {
-                try
-                {
-                    if (temporary != null && Directory.Exists(temporary))
-                    {
-                        ensurePlainTree(temporary);
-                        Directory.Delete(temporary, true);
-                    }
-                }
-                finally { if (locked) mutex.ReleaseMutex(); }
-            }
-        }
-    }
-
-    private static bool archiveToolReady(string directory)
-    {
-        ensurePlainPath(directory);
-        string license = Path.Combine(directory, "license.txt");
-        ensurePlainPath(license);
-        return File.Exists(license) && new FileInfo(license).Length > 0 && new FileInfo(license).Length <= 65536
-            && fileMatches(Path.Combine(directory, "copying.txt"), "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551")
-            && fileMatches(Path.Combine(directory, "sevenZip.exe"), "7ddf0a3bc451e166679296be630d6f0573eb386159c04184761c43020c484291");
-    }
-
-    private static bool fileMatches(string path, string digest)
-    {
-        ensurePlainPath(path);
-        if (!File.Exists(path)) return false;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-        using (var sha = SHA256.Create())
-            return String.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""), digest, StringComparison.OrdinalIgnoreCase);
+        return null;
     }
 
     private static void publishArchiveFile(string source, string destination)
@@ -575,56 +589,6 @@ internal static class updateHelper
                 Thread.Sleep(200);
             }
         }
-    }
-
-    private static void downloadArchiveFile(string address, string path, long size, string digest, Stopwatch timer)
-    {
-        var uri = new Uri(address);
-        var fileTimer = Stopwatch.StartNew();
-        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-        for (int redirect = 0; redirect <= 5; redirect++)
-        {
-            if (uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0
-                || (uri.Host != "github.com" && uri.Host != "release-assets.githubusercontent.com" && uri.Host != "raw.githubusercontent.com"))
-                throw new InvalidOperationException("解压工具下载地址无效。");
-            int remaining = (int)Math.Min(300000 - fileTimer.ElapsedMilliseconds, 600000 - timer.ElapsedMilliseconds);
-            if (remaining <= 0) throw new TimeoutException("解压工具下载超时，请检查网络后重试。");
-            var request = (HttpWebRequest)WebRequest.Create(uri);
-            request.AllowAutoRedirect = false;
-            request.Timeout = remaining;
-            request.ReadWriteTimeout = remaining;
-            request.UserAgent = "Toonflow";
-            using (var timeout = new System.Threading.Timer(value => request.Abort(), null, remaining, Timeout.Infinite))
-            using (var response = (HttpWebResponse)request.GetResponse())
-            {
-                int status = (int)response.StatusCode;
-                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
-                {
-                    uri = new Uri(uri, response.Headers[HttpResponseHeader.Location]);
-                    continue;
-                }
-                if (status != 200 || (response.ContentLength >= 0 && response.ContentLength != size))
-                    throw new InvalidOperationException("解压工具下载内容不匹配。");
-                using (var input = response.GetResponseStream())
-                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    byte[] buffer = new byte[81920];
-                    long received = 0;
-                    int count;
-                    while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
-                    {
-                        received += count;
-                        if (received > size) throw new InvalidOperationException("解压工具下载内容过大。");
-                        output.Write(buffer, 0, count);
-                    }
-                    if (received != size) throw new InvalidOperationException("解压工具下载不完整。");
-                    output.Flush(true);
-                }
-                if (!fileMatches(path, digest)) throw new InvalidOperationException("解压工具 SHA-256 校验失败。");
-                return;
-            }
-        }
-        throw new InvalidOperationException("解压工具下载重定向过多。");
     }
 
     private static string readToolOutput(StreamReader reader)
@@ -672,20 +636,33 @@ internal static class updateHelper
         }
     }
 
-    private static void extract(string tool, string archive, string stage, string archiveRoot)
+    private static void extract(string tar, string archive, string stage, string archiveRoot)
     {
         ensurePlainTree(stage);
-        if (samePath(tool, systemTar()))
+        if (tar != null)
         {
-            runArchiveTool(tool, "-xf " + quote(archive) + " -C " + quote(stage) + " --strip-components=1", 600000);
+            // 安装载荷是不带编码声明的 USTAR，成员名为 UTF-8；不指定时 bsdtar 按系统代码页解码，中文文件名会乱码。PAX 的 path 属性不受此选项影响。
+            runArchiveTool(tar, "-xf " + quote(archive) + " -C " + quote(stage) + " --strip-components=1 --options hdrcharset=UTF-8", 600000);
             return;
         }
+        // ACT: 缺少系统 tar 时用内置解析器解包，不联网获取第三方工具；只还原目录和文件内容，不还原时间与属性。
         string unpack = Path.Combine(Path.GetDirectoryName(archive), "unpack" + Guid.NewGuid().ToString("N"));
         if (!CreateDirectoryW(unpack, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建独立的解压目录。");
         try
         {
             ensurePlainPath(unpack);
-            runArchiveTool(tool, "x -ttar -y -bso0 -bsp0 " + quote(archive) + " -o" + quote(unpack), 600000);
+            using (var stream = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read))
+                validateTar(stream, (name, directory, size) =>
+                {
+                    string target = Path.Combine(unpack, name.Replace('/', '\\'));
+                    if (directory)
+                    {
+                        Directory.CreateDirectory(target);
+                        return null;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    return new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                });
             ensurePlainTree(unpack);
             string source = Path.Combine(unpack, archiveRoot);
             if (Directory.GetFileSystemEntries(unpack).Length != 1 || !Directory.Exists(source))
@@ -761,9 +738,11 @@ internal static class updateHelper
         }
     }
 
-    private static string validateTar(Stream stream)
+    // open 收到成员路径、是否目录和大小，返回接收成员内容的流；返回 null 或不传 open 时只校验。
+    private static string validateTar(Stream stream, Func<string, bool, long, Stream> open = null)
     {
         byte[] header = new byte[512];
+        byte[] buffer = open == null ? null : new byte[81920];
         var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string rootName = null, nextName = null;
         bool pending = false;
@@ -825,7 +804,17 @@ internal static class updateHelper
             if (rootName == null) rootName = parts[0];
             if (parts[0] != rootName || (parts.Length == 1 && type != '5') || !entries.Add(name))
                 throw new InvalidOperationException("更新包必须只有一个顶层目录且不能重复路径。");
-            stream.Position += padded;
+            long next = stream.Position + padded;
+            if (open != null)
+                using (Stream output = open(name, type == '5', size))
+                    for (long left = output == null ? 0 : size; left > 0;)
+                    {
+                        int count = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                        if (count == 0) throw new EndOfStreamException("更新 TAR 已截断。");
+                        output.Write(buffer, 0, count);
+                        left -= count;
+                    }
+            stream.Position = next;
         }
         throw new InvalidOperationException("更新 TAR 缺少结束标记。");
     }

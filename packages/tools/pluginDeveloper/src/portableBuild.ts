@@ -9,7 +9,7 @@ import { pluginManifestSchema } from "./runtime";
 
 const sdkDirectory = dirname(fileURLToPath(import.meta.url));
 const supportedPackages = new Set([
-  "@toonflow/nodes-scaffold", "@toonflow/tools-scaffold", "@toonflow/node-shared", "@toonflow/asr", "@toonflow/ffmpeg", "@toonflow/file",
+  "@toonflow/nodes-scaffold", "@toonflow/tools-scaffold", "@toonflow/node-shared", "@toonflow/asr", "@toonflow/ffmpeg", "@toonflow/file", "@toonflow/plugin-server",
   "@tabler/icons-vue", "@form-create/element-ui", "vue-draggable-plus", "x-sender", "eventsource-parser", "zod",
 ]);
 
@@ -53,7 +53,8 @@ async function run() {
     return "";
   });
   if (manifest.type === "node") {
-    const metadata = { displayName: manifest.displayName.trim(), author: manifest.author.trim(), github: manifest.github.trim(), configRules: manifest.configRules, version, readme };
+    const metadata = { displayName: manifest.displayName.trim(), author: manifest.author.trim(), github: manifest.github.trim(),
+      configRules: manifest.configRules, localModels: manifest.localModels, version, readme };
     if (metadata.github) {
       const url = new URL(metadata.github);
       if (url.origin !== "https://github.com" || url.username || url.password) throw new Error("GitHub 地址必须是 https://github.com 下的地址");

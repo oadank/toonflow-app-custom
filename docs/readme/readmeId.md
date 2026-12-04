@@ -40,7 +40,7 @@
   <a href="./readmeTr.md">Türkçe</a>
 </p>
 
-> 🌐 **Mendukung 21 bahasa antarmuka** · [Lihat bahasa yang didukung](#languages)
+> 🌐 **Mendukung 22 bahasa antarmuka** · [Lihat bahasa yang didukung](#languages)
 
 <div align="center">
 
@@ -90,7 +90,7 @@
 </p>
 <p align="center">
   <img src="https://ziadoua.github.io/m3-Markdown-Badges/badges/TypeScript/typescript2.svg" alt="TypeScript" height="28" />&nbsp;
-  <img src="https://img.shields.io/badge/Bun-1.4.3-14151A?style=for-the-badge&logo=bun&logoColor=white" alt="Bun 1.4.3" />&nbsp;
+  <img src="https://img.shields.io/badge/Bun-1.4.5-14151A?style=for-the-badge&logo=bun&logoColor=white" alt="Bun 1.4.5" />&nbsp;
   <img src="https://img.shields.io/badge/Vue-3-42B883?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3" />&nbsp;
   <img src="https://img.shields.io/badge/Desktop-Electrobun-8257E5?style=for-the-badge" alt="Electrobun" />
 </p>
@@ -154,6 +154,15 @@
   <a href="https://api.toonflow.net/">Platform Model Resmi</a>
 </p>
 
+<p align="center">
+  📺 <a href="https://www.bilibili.com/video/BV1hbpb6xETF">Video pengenalan produk</a> ·
+  <a href="https://www.bilibili.com/video/BV1z4sS6NEA3">Demo previs TrumanMap</a>
+</p>
+
+<p align="center">🔥 Drama pendek yang dibangun di atas Toonflow telah meraih jutaan, puluhan juta, hingga lebih dari 100 juta penayangan di Hongguo. <a href="#works">Lihat karya</a></p>
+
+https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
+
 ---
 
 ## 1. 💛 Sponsor dan Dukungan
@@ -181,7 +190,13 @@ Terima kasih kepada para mitra berikut atas dukungannya untuk proyek sumber terb
       <br /><br />
       <sub>🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_toonflow">Daftar melalui tautan khusus ini</a> untuk mendapatkan kredit uji coba platform gratis senilai CNY 5!</sub>
     </td>
-    <td width="50%" valign="top"></td>
+    <td width="50%" valign="top">
+      <a href="https://weimeta.cn/console/invite/accept?aff=INV202611191734123p9JeY"><img src="../images/sponsors/weimeta.svg" alt="WEIMETA AI" height="28" valign="middle" /> <strong>WEIMETA AI</strong></a>
+      <br />
+      <sub>WEIMETA AI menyediakan layanan pembuatan teks, gambar, dan video AI yang hemat biaya, menggabungkan model utama seperti DeepSeek, GLM, Kimi, Seedream, Seedance, Wan, dan MiniMax H3. Mendukung teks-ke-gambar, gambar-ke-gambar, teks-ke-video, dan gambar-ke-video melalui satu API terpadu dengan pemanggilan multi-model yang fleksibel untuk kebutuhan konten AI perusahaan. Platform ini memakai enkripsi transmisi data tingkat perusahaan dan isolasi multi-tenant, serta lulus penilaian keamanan Level 3 Tiongkok.</sub>
+      <br /><br />
+      <sub>🎁 <a href="https://weimeta.cn/console/invite/accept?aff=INV202611191734123p9JeY">Daftar melalui tautan khusus ini</a> untuk mencoba layanan model multimodal WEIMETA AI. Promo terbatas: isi ulang CNY 100 dapat bonus CNY 15. Kerja sama bisnis via WeChat: WeiMeta_AI666</sub>
+    </td>
   </tr>
 </table>
 
@@ -200,51 +215,136 @@ Terima kasih kepada para mitra berikut atas dukungannya untuk proyek sumber terb
 
 ## 2. 🌟 Fitur Unggulan
 
-Toonflow adalah platform kreasi AI sumber terbuka untuk drama pendek, komik animasi, dan video pendek yang menyatukan naskah, aset, serta klip video di satu kanvas tanpa batas.
-
-| Kemampuan | Deskripsi |
+| Fitur | Keterangan |
 | --- | --- |
-| 🏠 **Penerapan lokal** | Simpan proyek dan aset di perangkat atau server Anda sendiri, dengan pilihan penerapan desktop, Android, Docker, dan server. |
-| 🖼️ **Kanvas tanpa batas** | Tata naskah, karakter, adegan, dan klip video di kanvas yang sama. |
-| 🔌 **MCP** | Hubungkan alat dan layanan eksternal melalui MCP. |
-| 🧩 **Marketplace plugin** | Tambahkan node, alat, dan kemampuan kreatif melalui [Marketplace Plugin](https://api.toonflow.net/console/plugIn). |
-| 🤖 **Agent terbuka** | Akses terbuka ke prompt, alat, dan A2A untuk menyesuaikan perilaku Agent serta berkolaborasi dengan Agent eksternal. |
-| 🔧 **Integrasi model yang fleksibel** | Konfigurasikan API pihak ketiga atau hubungkan instans ComfyUI dan LLM lokal. |
-| 🌐 **Dukungan multibahasa** | Mendukung 21 bahasa antarmuka. |
+| 🎬 **Previs TrumanMap** | Tempel naskah, set 3D, storyboard, dan blocking jadi dalam sekali klik. |
+| 🖼️ **Kanvas tanpa batas** | Naskah, karakter, adegan, dan klip saling terhubung. |
+| 🎥 **Pembuatan video AI** | @ aset dan buat per shot. |
+| 🤖 **Asisten AI** | Membaca dan mengubah kanvas; mendukung MCP dan A2A. |
+| 🔧 **Bebas pilih model** | Penyedia bawaan, API pihak ketiga, LLM lokal, ComfyUI. |
+| 🧩 **Pasar plugin** | Pasang node, alat, dan skill sekali klik. |
+| 🏠 **Deploy lokal** | Windows, macOS, Linux, Android, Docker. |
+| 🌐 **Multibahasa** | 22 bahasa antarmuka. |
+
+**Alur kerja**: Naskah & storyboard → karakter & adegan → previs 3D → video per shot → sunting & unduh.
+
+### Pertanyaan umum
+
+**Apa itu Toonflow?** Platform sumber terbuka untuk drama pendek AI, komik AI, dan video AI.
+
+**Apakah gratis?** Berlisensi MIT, gratis di-host sendiri; API model pihak ketiga bisa berbayar.
+
+**Model apa yang didukung?** Seedance, Seedream, MiniMax, Wan, dan lainnya bawaan; bisa juga API pihak ketiga, LLM lokal, dan ComfyUI. Lihat [panduan](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf).
+
+**Platform apa saja?** Windows, macOS, Linux, Android, serta Docker dan server.
 
 <a id="languages"></a>
 
 ### Dukungan multibahasa
 
-Bahasa yang didukung: 简体中文, 繁體中文, English, 日本語, Русский, Tiếng Việt, ไทย, 한국어, हिन्दी, Bahasa Indonesia, Bahasa Melayu, Filipino, বাংলা, اردو, தமிழ், తెలుగు, मराठी, ਪੰਜਾਬੀ, العربية, فارسی, Türkçe.
+Bahasa yang didukung: 简体中文, 繁體中文, English, 日本語, Русский, Tiếng Việt, ไทย, 한국어, हिन्दी, Bahasa Indonesia, Bahasa Melayu, Filipino, বাংলা, اردو, தமிழ், తెలుగు, मराठी, ਪੰਜਾਬੀ, العربية, فارسی, Türkçe, Português (Brasil).
 
 ---
 
-## 3. 📸 Tangkapan Layar
+## 3. 📸 10 Sorotan Utama
 
-<div align="center">
+<a id="trumanmap"></a>
 
-<a href="../images/screenshots/projectHome.png"><img src="../images/screenshots/projectHome.png" alt="Beranda proyek dan pengembangan ide Toonflow" width="80%" /></a><br /><sub>Beranda proyek dan pengembangan ide</sub>
+### Sorotan 1 | Tempel naskah, langsung previs 3D
 
-<a href="../images/screenshots/quickStart.png"><img src="../images/screenshots/quickStart.png" alt="Peluncuran pertama dan penyiapan cepat Toonflow" width="80%" /></a><br /><sub>Peluncuran pertama dan penyiapan cepat</sub>
+Shot dan blocking otomatis mengikuti dialog; monitor menampilkan gambar dan subtitle secara langsung. 📺 [Tonton demo](https://www.bilibili.com/video/BV1z4sS6NEA3)
 
-<a href="../images/screenshots/canvasDark.png"><img src="../images/screenshots/canvasDark.png" alt="Kanvas gelap dan asisten AI Toonflow" width="80%" /></a><br /><sub>Kanvas kreatif · Tema gelap</sub>
+https://github.com/user-attachments/assets/bb2f7bfe-46de-44ff-b3b3-95379f9d4b20
 
-<a href="../images/screenshots/canvasLight.png"><img src="../images/screenshots/canvasLight.png" alt="Kanvas terang dan asisten AI Toonflow" width="80%" /></a><br /><sub>Kanvas kreatif · Tema terang</sub>
+<p align="center">
+  <a href="../images/screenshots/trumanMapTimeline.webp"><img src="../images/screenshots/trumanMapTimeline.webp" alt="Toonflow · Tempel naskah, langsung previs 3D" width="100%" /></a>
+</p>
 
-<a href="../images/screenshots/assetCanvas.png"><img src="../images/screenshots/assetCanvas.png" alt="Kanvas Toonflow untuk aset karakter, adegan, dan properti" width="80%" /></a><br /><sub>Aset karakter, adegan, dan properti</sub>
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/trumanMapShot.webp"><img src="../images/screenshots/trumanMapShot.webp" alt="Toonflow · Tempel naskah, langsung previs 3D" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/trumanMapStreet.webp"><img src="../images/screenshots/trumanMapStreet.webp" alt="Toonflow · Tempel naskah, langsung previs 3D" width="100%" /></a></td>
+  </tr>
+</table>
 
-<a href="../images/screenshots/directorStudio.png"><img src="../images/screenshots/directorStudio.png" alt="Studio sutradara 3D dan pravisualisasi pengambilan gambar Toonflow" width="80%" /></a><br /><sub>Studio sutradara 3D dan pravisualisasi pengambilan gambar</sub>
+### Sorotan 2 | Kota air Jiangnan tanpa batas
 
-<a href="../images/screenshots/characterImageGeneration.png"><img src="../images/screenshots/characterImageGeneration.png" alt="Lembar karakter tiga tampak dan pembuatan gambar Toonflow" width="80%" /></a><br /><sub>Lembar karakter tiga tampak dan pembuatan gambar</sub>
+Tembok kota, jalan, kanal, kuil, dan pegunungan: lebih dari 1.500 objek.
 
-<a href="../images/screenshots/videoGeneration.png"><img src="../images/screenshots/videoGeneration.png" alt="Pembuatan video Toonflow dengan berbagai aset referensi" width="80%" /></a><br /><sub>Pembuatan video dengan berbagai aset referensi</sub>
+<p align="center">
+  <a href="../images/screenshots/trumanMapTown.webp"><img src="../images/screenshots/trumanMapTown.webp" alt="Toonflow · Kota air Jiangnan tanpa batas" width="100%" /></a>
+</p>
 
-<a href="../images/screenshots/nodeMenu.png"><img src="../images/screenshots/nodeMenu.png" alt="Menu node dan operasi pengelompokan Toonflow" width="80%" /></a><br /><sub>Menu node dan operasi pengelompokan</sub>
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/trumanMapAerial.webp"><img src="../images/screenshots/trumanMapAerial.webp" alt="Toonflow · Kota air Jiangnan tanpa batas" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/trumanMapTemple.webp"><img src="../images/screenshots/trumanMapTemple.webp" alt="Toonflow · Kota air Jiangnan tanpa batas" width="100%" /></a></td>
+  </tr>
+</table>
 
-<a href="../images/screenshots/pluginMarket.png"><img src="../images/screenshots/pluginMarket.png" alt="Marketplace Plugin Toonflow" width="80%" /></a><br /><sub>Marketplace Plugin</sub>
+### Sorotan 3 | 64 set siap pakai + 80.000+ aset
 
-</div>
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/trumanMapSets.webp"><img src="../images/screenshots/trumanMapSets.webp" alt="Toonflow · 64 set siap pakai + 80.000+ aset" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/trumanMapAssets.webp"><img src="../images/screenshots/trumanMapAssets.webp" alt="Toonflow · 64 set siap pakai + 80.000+ aset" width="100%" /></a></td>
+  </tr>
+</table>
+
+### Sorotan 4 | Cuaca, waktu, dan medan sekali klik
+
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/trumanMapRain.webp"><img src="../images/screenshots/trumanMapRain.webp" alt="Toonflow · Cuaca, waktu, dan medan sekali klik" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/trumanMapBrush.webp"><img src="../images/screenshots/trumanMapBrush.webp" alt="Toonflow · Cuaca, waktu, dan medan sekali klik" width="100%" /></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/trumanMapWorld.webp"><img src="../images/screenshots/trumanMapWorld.webp" alt="Toonflow · Cuaca, waktu, dan medan sekali klik" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/trumanMapHome.webp"><img src="../images/screenshots/trumanMapHome.webp" alt="Toonflow · Cuaca, waktu, dan medan sekali klik" width="100%" /></a></td>
+  </tr>
+</table>
+
+### Sorotan 5 | Ekspor previs langsung ke pembuatan video
+
+Storyboard, lembar empat sisi, video previs, animatik, dan daftar shot kembali ke kanvas sekali klik.
+
+### Sorotan 6 | Kanvas tanpa batas + asisten AI
+
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/canvasNodeMenu.webp"><img src="../images/screenshots/canvasNodeMenu.webp" alt="Toonflow · Kanvas tanpa batas + asisten AI" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/canvasAgent.webp"><img src="../images/screenshots/canvasAgent.webp" alt="Toonflow · Kanvas tanpa batas + asisten AI" width="100%" /></a></td>
+  </tr>
+</table>
+
+### Sorotan 7 | Video dengan banyak referensi
+
+<p align="center">
+  <a href="../images/screenshots/videoGenerationNode.webp"><img src="../images/screenshots/videoGenerationNode.webp" alt="Toonflow · Video dengan banyak referensi" width="100%" /></a>
+</p>
+
+### Sorotan 8 | Dokumen naskah dan ruang kerja
+
+<p align="center">
+  <a href="../images/screenshots/canvasDocument.webp"><img src="../images/screenshots/canvasDocument.webp" alt="Toonflow · Dokumen naskah dan ruang kerja" width="100%" /></a>
+</p>
+
+### Sorotan 9 | Beranda dan pustaka aset
+
+<table>
+  <tr>
+    <td width="50%"><a href="../images/screenshots/home.webp"><img src="../images/screenshots/home.webp" alt="Toonflow · Beranda dan pustaka aset" width="100%" /></a></td>
+    <td width="50%"><a href="../images/screenshots/assetLibrary.webp"><img src="../images/screenshots/assetLibrary.webp" alt="Toonflow · Beranda dan pustaka aset" width="100%" /></a></td>
+  </tr>
+</table>
+
+### Sorotan 10 | Pasar plugin
+
+Plugin lainnya di [pasar plugin versi web](https://api.toonflow.net/console/plugIn).
+
+<p align="center">
+  <a href="../images/screenshots/pluginMarket.webp"><img src="../images/screenshots/pluginMarket.webp" alt="Toonflow · Pasar plugin" width="100%" /></a>
+</p>
 
 ---
 
@@ -299,7 +399,7 @@ Untuk petunjuk lebih lanjut, lihat [Panduan Pengguna](https://qcn7xdsqgc4z.feish
 
 ### 4.2 Instalasi Docker
 
-Instal Git, [Docker Engine](https://docs.docker.com/engine/install/), dan Docker Compose terlebih dahulu. Di Windows dan macOS, Anda dapat menggunakan Docker Desktop dalam mode kontainer Linux. Repositori ini menyertakan [Dockerfile](../../Dockerfile), [konfigurasi Compose](../../compose.yaml), dan [daftar pengecualian build](../../.dockerignore). Image dibangun dengan Bun 1.4.3 dan sudah menyertakan FFmpeg.
+Instal Git, [Docker Engine](https://docs.docker.com/engine/install/), dan Docker Compose terlebih dahulu. Di Windows dan macOS, Anda dapat menggunakan Docker Desktop dalam mode kontainer Linux. Repositori ini menyertakan [Dockerfile](../../Dockerfile), [konfigurasi Compose](../../compose.yaml), dan [daftar pengecualian build](../../.dockerignore). Image dibangun dengan Bun 1.4.5 dan sudah menyertakan FFmpeg.
 
 <details>
 <summary><strong>Tampilkan langkah instalasi Docker</strong></summary>
@@ -343,7 +443,7 @@ docker compose start
 
 ### 4.3 Instalasi Server
 
-Gunakan opsi ini untuk menjalankan Web dan Server langsung di server Linux. Contoh berikut menggunakan Ubuntu / Debian dan versi yang ditentukan proyek, yaitu [Bun 1.4.3](https://bun.sh/docs/installation).
+Gunakan opsi ini untuk menjalankan Web dan Server langsung di server Linux. Contoh berikut menggunakan Ubuntu / Debian dan versi yang ditentukan proyek, yaitu [Bun 1.4.5](https://bun.sh/docs/installation).
 
 <details>
 <summary><strong>Tampilkan langkah instalasi server</strong></summary>
@@ -353,7 +453,7 @@ Instal lingkungan runtime:
 ```sh
 sudo apt-get update
 sudo apt-get install -y git curl unzip ffmpeg
-curl -fsSL https://bun.com/install | bash -s "bun-v1.4.3"
+curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"
 export PATH="$HOME/.bun/bin:$PATH"
 bun --version
 ```
@@ -394,19 +494,38 @@ Mitra kami [AI Galaxy (智星云)](https://www.ai-galaxy.com/) menyediakan image
 
 ## 5. 🎬 Contoh Karya
 
+<a id="works"></a>
+
+### Drama Populer di Hongguo
+
+🔥 Drama pendek yang dibangun di atas Toonflow telah meraih jutaan, puluhan juta, hingga lebih dari 100 juta penayangan di Hongguo.
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/71164bdf-6abe-42d1-b38f-efd270056033" alt="Drama pendek 《悍妻进门，扶起一屋软骨头》 yang dibangun di atas Toonflow: 3,5 miliar penayangan di Hongguo, 5 miliar di seluruh platform" width="100%" />
+</p>
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/2f94bc21-c261-4933-903f-7c7150defb6f" alt="Poster drama pendek yang dibangun di atas Toonflow dengan jutaan hingga lebih dari 100 juta penayangan di Hongguo" width="100%" />
+</p>
+
+### Video iklan
+
+<table>
+  <tr>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/fccf8b46-b8ec-46cb-9574-9273cd1ee9e4" controls width="100%"></video></td>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/b345905e-601f-43be-83a5-305f97a29e44" controls width="100%"></video></td>
+  </tr>
+  <tr>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/fc5880aa-6b9c-4717-af0e-e51f15c4fdc6" controls width="100%"></video></td>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/0816e794-f07d-4bc3-89cd-69c67566c3a6" controls width="100%"></video></td>
+  </tr>
+</table>
+
+### Contoh drama pendek
+
 https://github.com/user-attachments/assets/2d9fddac-dfdf-4640-b030-b09d7f7287e9
 
-### Rincian Produksi
-
-| Komponen | Catatan dari repositori asli |
-| --- | --- |
-| Waktu produksi dan durasi akhir | Sekitar 2 jam pengerjaan untuk video berdurasi sekitar 2 menit. |
-| Model video | Seedance 2.0 |
-| Model gambar | GPT Image 2 |
-| Model bahasa | Claude Opus 4.6 |
-| Biaya API model | Sekitar ¥130 CNY (yuan Tiongkok): sekitar ¥10 untuk bahasa, ¥120 untuk video, dan kurang dari ¥1 untuk gambar. |
-
-Biaya ini adalah angka yang dicatat untuk contoh tersebut dan hanya diberikan sebagai referensi. Biaya sebenarnya bergantung pada layanan model, jumlah pembuatan, dan parameter. Video demo merupakan versi 480p yang telah dikompresi.
+Video demo adalah versi 480p yang dikompresi.
 
 ---
 

@@ -2,9 +2,11 @@ import { IntlMessageFormat } from "intl-messageformat";
 import { escapeMessageText } from "./messageText.ts";
 export { escapeMessageText } from "./messageText.ts";
 
+
 export type Locale = "zh-CN" | "zh-TW" | "en" | "ja" | "ru" | "vi" | "th" | "ko" | "hi"
-  | "id" | "ms" | "fil" | "bn" | "ur" | "ta" | "te" | "mr" | "pa" | "ar" | "fa" | "tr";
+  | "id" | "ms" | "fil" | "bn" | "ur" | "ta" | "te" | "mr" | "pa" | "ar" | "fa" | "tr" | "pt";
 export interface MessageDescriptor { id: string; values?: Record<string, unknown> }
+export type Catalogs = Partial<Record<Locale, Record<string, string>>>;
 export const supportedLocales: { code: Locale; name: string }[] = [
   { code: "zh-CN", name: "简体中文" }, { code: "zh-TW", name: "繁體中文" },
   { code: "en", name: "English" }, { code: "ja", name: "日本語" },
@@ -14,11 +16,13 @@ export const supportedLocales: { code: Locale; name: string }[] = [
   { code: "bn", name: "বাংলা" }, { code: "ur", name: "اردو" }, { code: "ta", name: "தமிழ்" },
   { code: "te", name: "తెలుగు" }, { code: "mr", name: "मराठी" }, { code: "pa", name: "ਪੰਜਾਬੀ" },
   { code: "ar", name: "العربية" }, { code: "fa", name: "فارسی" }, { code: "tr", name: "Türkçe" },
+  { code: "pt", name: "Português (Brasil)" },
 ];
+
 // [2026-11-10] 语言包改动态 import 按需加载：原静态 import 把 20 种语言 8.66MB 全打进一个 chunk，
 // 用户只用自己的语言却要下载全部。动态 import 后每种语言独立 chunk，用时才拉（约 400-600KB）。
 // zh-CN（简中）内置为兜底，其余语言首次切换时加载后缓存。
-const catalogs: Record<string, Record<string, string>> = { "zh-CN": {} };
+const catalogs: Catalogs = { "zh-CN": {} };
 const loadedLocales = new Set<string>(["zh-CN"]);
 const localeLoaders: Record<string, () => Promise<{ default: Record<string, string> }>> = {
   "zh-TW": () => import("./locales/zhTw.json"),
@@ -41,6 +45,7 @@ const localeLoaders: Record<string, () => Promise<{ default: Record<string, stri
   "ar": () => import("./locales/ar.json"),
   "fa": () => import("./locales/fa.json"),
   "tr": () => import("./locales/tr.json"),
+  "pt": () => import("./locales/pt.json"),
 };
 export async function ensureLocaleLoaded(locale: Locale): Promise<boolean> {
   if (loadedLocales.has(locale)) return true;
@@ -103,10 +108,10 @@ export function msg(strings: TemplateStringsArray, ...values: unknown[]): Messag
   };
 }
 
-export function translate(message: string | MessageDescriptor, values?: Record<string, unknown>, language: Locale = activeLocale): string {
+export function translate(message: string | MessageDescriptor, values?: Record<string, unknown>, language: Locale = activeLocale, dictionaries: Catalogs = catalogs): string {
   const id = typeof message === "string" ? message : message.id;
   const parameters = values ?? (typeof message === "string" ? undefined : message.values);
-  const catalog = Object.hasOwn(catalogs, language) ? catalogs[language] : undefined;
+  const catalog = Object.hasOwn(dictionaries, language) ? dictionaries[language] : undefined;
   const translated = catalog && Object.hasOwn(catalog, id) && typeof catalog[id] === "string" ? catalog[id] : id;
   if (!parameters || !Object.keys(parameters).length) return translated;
   const format = (text: string) => {
@@ -133,4 +138,17 @@ export function translate(message: string | MessageDescriptor, values?: Record<s
 
 export function t(strings: TemplateStringsArray, ...values: unknown[]): string {
   return translate(msg(strings, ...values));
+}
+
+/**
+ * 原样返回参数，只供文案抽取识别：其中的中文字面量会收进字典，数据本身保持原文。
+ * 用于业务比较或交给 Agent 的数据数组，显示时再在显示边界调用 translate。
+ */
+export function markMessages<T>(value: T): T { return value; }
+
+// 插件使用自带字典翻译，语言由宿主提供：Web 读取响应式语言，Server 读取请求语言。
+export function createTranslator(dictionaries: Catalogs, getLanguage: () => Locale = getLocale) {
+  const translateText = (message: string | MessageDescriptor, values?: Record<string, unknown>) =>
+    translate(message, values, getLanguage(), dictionaries);
+  return { msg, translate: translateText, t: (strings: TemplateStringsArray, ...values: unknown[]) => translateText(msg(strings, ...values)) };
 }
